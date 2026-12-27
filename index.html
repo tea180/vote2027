@@ -1,0 +1,4102 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>學生幹部票選系統</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Font Awesome 6 圖示庫 -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <!-- Google Fonts: Noto Sans TC & Inter -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+
+  <!-- Firebase SDK (正式上線填入下方 CONFIG 後自動啟用) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <!-- EmailJS SDK (正式上線填入下方 CONFIG 後自動啟用) -->
+  <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans TC', sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+    }
+
+    /* 拖拉方塊互動效果 */
+    .draggable-tile {
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+    }
+    .draggable-tile:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 16px -4px rgba(15, 23, 42, 0.12);
+    }
+    .draggable-tile.dragging {
+      opacity: 0.45;
+      transform: scale(0.96);
+    }
+    .drop-zone {
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    }
+    .drop-zone.drag-over {
+      background-color: #e0e7ff !important;
+      border-color: #4f46e5 !important;
+      transform: scale(1.02);
+    }
+    .selected-ring {
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.55);
+      border-color: #4f46e5 !important;
+    }
+
+    /* 進度條平滑過渡 */
+    .progress-fill {
+      transition: width 0.25s linear;
+    }
+
+    /* 自訂捲軸 */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* 淡入動畫 */
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in {
+      animation: fadeIn 0.25s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- =========================================================
+       頂部導覽列
+  ========================================================== -->
+  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 cursor-pointer" onclick="App.goHome()">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white flex items-center justify-center shadow-md">
+          <i class="fa-solid fa-check-to-slot text-lg"></i>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">學生幹部票選系統</h1>
+          <p id="header-mode-subtitle" class="text-xs text-slate-500 hidden sm:block">安全・公平・即時分輪開票</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 sm:gap-3">
+        <!-- 系統連線狀態標籤 -->
+        <span id="env-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+          <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+          本地模擬模式
+        </span>
+
+        <!-- 模擬信箱按鈕（方便測試通知信與重設密碼連結） -->
+        <button id="btn-email-inbox" onclick="App.openEmailInboxModal()" class="relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+          <i class="fa-regular fa-envelope"></i>
+          <span class="hidden sm:inline">模擬信箱</span>
+          <span id="inbox-badge" class="hidden absolute -top-1 -right-1 w-5 h-5 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center shadow">0</span>
+        </button>
+
+        <!-- 當前使用者資訊與登出 -->
+        <div id="header-user-area" class="hidden flex items-center gap-2">
+          <span id="header-user-name" class="text-xs sm:text-sm font-semibold text-indigo-700 bg-indigo-50 px-3 py-1.5 rounded-xl border border-indigo-100 max-w-[140px] sm:max-w-[220px] truncate"></span>
+          <button onclick="App.logout()" class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-slate-600 hover:text-rose-600 hover:bg-rose-50 transition" title="登出">
+            <i class="fa-solid fa-right-from-bracket"></i>
+            <span class="hidden md:inline ml-1">登出</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- =========================================================
+       主要內容呈現區
+  ========================================================== -->
+  <main id="app-root" class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+    <!-- 內容由 JavaScript 動態渲染 -->
+  </main>
+
+  <!-- =========================================================
+       測試模擬工具列 (僅在本地模擬模式顯示，方便單人體驗全流程)
+  ========================================================== -->
+  <div id="demo-toolbar" class="sticky bottom-0 z-30 bg-slate-900/95 text-slate-100 border-t border-slate-700 backdrop-blur px-4 py-2.5 shadow-2xl">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="flex items-center gap-2">
+        <span class="px-2 py-0.5 rounded-md bg-indigo-500/30 text-indigo-200 font-bold border border-indigo-400/30">
+          <i class="fa-solid fa-flask mr-1"></i>體驗模擬工具列
+        </span>
+        <span class="text-slate-400 hidden lg:inline">方便您免設 Firebase 單機測試多人志願、分輪開票與同票裁決</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <button onclick="DemoHelper.seedSampleClass()" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition">
+          <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>載入範例班級(12生/6職)
+        </button>
+        <button onclick="DemoHelper.simulateStudentsPrefs()" class="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-medium transition">
+          <i class="fa-solid fa-users mr-1"></i>模擬全班登入填志願
+        </button>
+        <button onclick="DemoHelper.simulateRoundVotes(false)" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition">
+          <i class="fa-solid fa-check-double mr-1"></i>模擬他生投票
+        </button>
+        <button onclick="DemoHelper.simulateRoundVotes(true)" class="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-medium transition">
+          <i class="fa-solid fa-scale-balanced mr-1"></i>模擬同票狀況
+        </button>
+        <button onclick="DemoHelper.quickSwitchUser()" class="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-medium transition">
+          <i class="fa-solid fa-repeat mr-1"></i>切換視角(師/生)
+        </button>
+        <button onclick="DemoHelper.resetAllDemoData()" class="px-2.5 py-1.5 rounded-lg bg-rose-700/80 hover:bg-rose-600 text-white font-medium transition" title="清空本地測試資料">
+          <i class="fa-solid fa-trash-can"></i>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       自訂彈跳視窗 (Modal) & 吐司通知 (Toast) — 禁用 alert / confirm
+  ========================================================== -->
+  <div id="modal-overlay" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div id="modal-box" class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden animate-fade-in">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+        <h3 id="modal-title" class="text-lg font-bold text-slate-900">提示</h3>
+        <button onclick="UI.closeModal()" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 flex items-center justify-center transition">
+          <i class="fa-solid fa-xmark text-lg"></i>
+        </button>
+      </div>
+      <div id="modal-body" class="p-6 overflow-y-auto text-sm text-slate-700 space-y-4"></div>
+      <div id="modal-footer" class="px-6 py-4 border-t border-slate-100 bg-slate-50/50 flex justify-end gap-2"></div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="fixed top-20 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+
+  <!-- =========================================================
+       核心 JavaScript 程式碼
+  ========================================================== -->
+  <script>
+    /*************************************************************************
+     * 1. 系統設定區 (上線串接 Firebase & EmailJS 時，僅需修改此處)
+     *************************************************************************/
+    const SYSTEM_CONFIG = {
+      // 兩位授權老師的 Gmail 與獨立班級設定（雙班資料完全隔離）
+      AUTHORIZED_TEACHERS: {
+        'susi@st.tc.edu.tw': {
+          classId: 'class_A',
+          name: '蔡進雄',
+          className: 'KFJH 905'
+        },
+        'yoyow578@gmail.com': {
+          classId: 'class_B',
+          name: 'YOYO WANG',
+          className: 'CYJH 702'
+        }
+      },
+
+      // 核心五大幹部固定優先順序（若有人列為第一志願則優先依此順序進行）
+      CORE_ROLES_ORDER: ['班長', '副班長', '學藝', '風紀', '衛生'],
+
+      // 預設時間設定（秒）
+      DEFAULT_VOTE_SECONDS: 30,
+      DEFAULT_REVEAL_SECONDS: 5,
+
+      // Firebase 設定（留空 apiKey 將自動啟用「本地模擬模式」）
+      FIREBASE_CONFIG: {
+		  apiKey: "AIzaSyBmZ0hupzp2ZaeDGZQDwSHRkIbxXCZ6amY",
+		  authDomain: "vote-85277.firebaseapp.com",
+		  projectId: "vote-85277",
+		  storageBucket: "vote-85277.firebasestorage.app",
+		  messagingSenderId: "497108714036",
+		  appId: "1:497108714036:web:98b716bd6f6d4142f28061"
+      },
+	  
+
+      // EmailJS 設定（留空 publicKey 將自動寄送至系統內建「模擬信箱」）
+      EMAILJS_CONFIG: {
+        publicKey: 'WUjRLsnRZn-TlxuJG',
+        serviceId: 'service_mhvotnd',
+        templateIdTeacherAlert: 'template_0qfl33p',
+        templateIdStudentReset: 'template_kmq1ipk'
+      }
+    };
+
+    /*************************************************************************
+     * 2. 工具函式庫 (純 JS SHA-256、去識別化、CSV 智慧解析、志願色票)
+     *************************************************************************/
+    const Utils = {
+      /**
+       * 純 JavaScript SHA-256 雜湊實作（不依賴 HTTPS crypto.subtle，確保任何環境皆可運行）
+       */
+      sha256(ascii) {
+        function rightRotate(value, amount) {
+          return (value >>> amount) | (value << (32 - amount));
+        }
+        const mathPow = Math.pow;
+        const maxWord = mathPow(2, 32);
+        let result = '';
+        const words = [];
+        const asciiBitLength = ascii.length * 8;
+        let hash = (this._sha256Hash = this._sha256Hash || []);
+        const k = (this._sha256K = this._sha256K || []);
+        let primeCounter = k.length;
+        const isComposite = {};
+
+        for (let candidate = 2; primeCounter < 64; candidate++) {
+          if (!isComposite[candidate]) {
+            for (let i = 0; i < 313; i += candidate) isComposite[i] = candidate;
+            hash[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0;
+            k[primeCounter++] = (mathPow(candidate, 1 / 3) * maxWord) | 0;
+          }
+        }
+        const localHash = hash.slice(0, 8);
+        ascii += '\x80';
+        while ((ascii.length % 64) - 56) ascii += '\x00';
+        for (let i = 0; i < ascii.length; i++) {
+          const j = ascii.charCodeAt(i);
+          if (j >> 8) return '';
+          words[i >> 2] |= j << (((3 - i) % 4) * 8);
+        }
+        words[words.length] = (asciiBitLength / maxWord) | 0;
+        words[words.length] = asciiBitLength;
+
+        for (let j = 0; j < words.length; ) {
+          const w = words.slice(j, (j += 16));
+          const oldHash = localHash.slice(0);
+          for (let i = 0; i < 64; i++) {
+            const w15 = w[i - 15], w2 = w[i - 2];
+            const a = localHash[0], e = localHash[4];
+            const temp1 =
+              localHash[7] +
+              (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) +
+              ((e & localHash[5]) ^ (~e & localHash[6])) +
+              k[i] +
+              (w[i] = i < 16 ? w[i] : (
+                w[i - 16] +
+                (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) +
+                w[i - 7] +
+                (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))
+              ) | 0);
+            const temp2 =
+              (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) +
+              ((a & localHash[1]) ^ (a & localHash[2]) ^ (localHash[1] & localHash[2]));
+            localHash.unshift((temp1 + temp2) | 0);
+            localHash[4] = (localHash[4] + temp1) | 0;
+          }
+          for (let i = 0; i < 8; i++) localHash[i] = (localHash[i] + oldHash[i]) | 0;
+        }
+        for (let i = 0; i < 8; i++) {
+          for (let j = 3; j + 1; j--) {
+            const b = (localHash[i] >> (j * 8)) & 255;
+            result += (b < 16 ? 0 : '') + b.toString(16);
+          }
+        }
+        return result;
+      },
+
+      /**
+       * 學生姓名去識別化 + 兩位數座號
+       * 規則：保留第1、3字，中間以「○」取代；兩字姓名亦同（保留第1字，第2字為○）；前面加上兩位數座號
+       */
+      anonymizeStudentName(seat, rawName) {
+        const seatNum = String(seat || '').replace(/\D/g, '');
+        const seatStr = seatNum ? seatNum.padStart(2, '0') : '00';
+        const name = String(rawName || '').trim();
+        let masked = name;
+        if (name.length === 2) {
+          masked = name[0] + '○';
+        } else if (name.length === 3) {
+          masked = name[0] + '○' + name[2];
+        } else if (name.length >= 4) {
+          masked = name[0] + '○'.repeat(name.length - 2) + name[name.length - 1];
+        }
+        return `${seatStr} ${masked}`;
+      },
+
+      /**
+       * 單純姓名遮罩（用於老師直接輸入名單比對不到座號時的備案）
+       */
+      maskNameOnly(rawName) {
+        const name = String(rawName || '').trim();
+        if (name.includes('○')) return name; // 已經去識別化
+        if (/^\d{2}\s/.test(name)) return name;
+        if (name.length === 2) return name[0] + '○';
+        if (name.length === 3) return name[0] + '○' + name[2];
+        if (name.length >= 4) return name[0] + '○'.repeat(name.length - 2) + name[name.length - 1];
+        return name;
+      },
+
+      /**
+       * 智慧 CSV / TSV / 空白分隔解析器
+       * 優先順序：Tab (\t) -> 逗號 (,) -> 空白 (\s+)
+       */
+      parseDelimitedText(text, maxColumns = 3) {
+        const cleanText = text.replace(/^\uFEFF/, '').trim();
+        if (!cleanText) return [];
+        const lines = cleanText.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
+        if (lines.length === 0) return [];
+
+        // 自動偵測分隔符號
+        const sample = lines[0];
+        let delimiter = 'space';
+        if (sample.includes('\t')) delimiter = '\t';
+        else if (sample.includes(',')) delimiter = ',';
+
+        return lines.map(line => {
+          let cols = [];
+          if (delimiter === '\t') {
+            cols = line.split('\t').map(c => c.trim().replace(/^"|"$/g, ''));
+          } else if (delimiter === ',') {
+            // 支援含引號的標準 CSV
+            const regex = /("([^"]|"")*"|[^,]*)(,|$)/g;
+            let match;
+            while ((match = regex.exec(line)) !== null) {
+              if (match.index === regex.lastIndex) regex.lastIndex++;
+              const val = match[1].trim().replace(/^"|"$/g, '').replace(/""/g, '"');
+              cols.push(val);
+              if (match[3] === '') break;
+            }
+          } else {
+            // 空白分隔：前 maxColumns-1 欄以空白切，最後一欄保留剩餘內容（避免候選人名單以空白分隔被切碎）
+            const parts = line.split(/\s+/);
+            if (parts.length <= maxColumns) {
+              cols = parts;
+            } else {
+              cols = parts.slice(0, maxColumns - 1);
+              cols.push(parts.slice(maxColumns - 1).join(' '));
+            }
+          }
+          return cols;
+        });
+      },
+
+      /**
+       * 拆解候選人名單欄位（支援分號、頓號、斜線、逗號或空白）
+       */
+      splitCandidateList(str) {
+        if (!str || !str.trim()) return [];
+        return str
+          .split(/[;；、,/|]+|\s+/)
+          .map(s => s.trim())
+          .filter(Boolean);
+      },
+
+      /**
+       * 下載 UTF-8 BOM CSV 檔案（確保 Excel / Google Sheets 開啟不亂碼）
+       */
+      downloadCSV(filename, content) {
+        const blob = new Blob(['\uFEFF' + content], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      },
+
+      /**
+       * 志願序對應顏色樣式（相同志願序呈現相同顏色方塊）
+       */
+      getPrefRankStyle(rank) {
+        const palette = {
+          1: { bg: 'bg-emerald-50', border: 'border-emerald-400', text: 'text-emerald-900', badge: 'bg-emerald-600 text-white', label: '第 1 志願' },
+          2: { bg: 'bg-sky-50', border: 'border-sky-400', text: 'text-sky-900', badge: 'bg-sky-600 text-white', label: '第 2 志願' },
+          3: { bg: 'bg-amber-50', border: 'border-amber-400', text: 'text-amber-900', badge: 'bg-amber-500 text-white', label: '第 3 志願' },
+          4: { bg: 'bg-violet-50', border: 'border-violet-400', text: 'text-violet-900', badge: 'bg-violet-600 text-white', label: '第 4 志願' },
+          5: { bg: 'bg-rose-50', border: 'border-rose-400', text: 'text-rose-900', badge: 'bg-rose-600 text-white', label: '第 5 志願' },
+          6: { bg: 'bg-teal-50', border: 'border-teal-400', text: 'text-teal-900', badge: 'bg-teal-600 text-white', label: '第 6 志願' }
+        };
+        if (rank === 0 || rank === null || rank === undefined) {
+          return { bg: 'bg-indigo-50', border: 'border-indigo-300', text: 'text-indigo-900', badge: 'bg-indigo-600 text-white', label: '指定／遞補候選' };
+        }
+        return palette[rank] || {
+          bg: 'bg-slate-100', border: 'border-slate-400', text: 'text-slate-900',
+          badge: 'bg-slate-600 text-white', label: `第 ${rank} 志願`
+        };
+      },
+
+      escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      },
+
+      generateToken() {
+        return 'RST-' + Math.random().toString(36).substring(2, 10).toUpperCase() + '-' + Date.now().toString(36).toUpperCase();
+      },
+
+      formatTime(ts) {
+        if (!ts) return '-';
+        const d = new Date(ts);
+        return d.toLocaleTimeString('zh-TW', { hour12: false });
+      }
+    };
+
+    /*************************************************************************
+     * 3. 介面回饋工具 (Toast & Modal)
+     *************************************************************************/
+    const UI = {
+      toast(message, type = 'info') {
+        const container = document.getElementById('toast-container');
+        const styles = {
+          info: 'bg-slate-800 text-white border-slate-700',
+          success: 'bg-emerald-600 text-white border-emerald-500',
+          warning: 'bg-amber-500 text-white border-amber-400',
+          error: 'bg-rose-600 text-white border-rose-500'
+        };
+        const icons = {
+          info: 'fa-circle-info',
+          success: 'fa-circle-check',
+          warning: 'fa-triangle-exclamation',
+          error: 'fa-circle-xmark'
+        };
+        const el = document.createElement('div');
+        el.className = `pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium animate-fade-in ${styles[type] || styles.info}`;
+        el.innerHTML = `<i class="fa-solid ${icons[type] || icons.info} text-base"></i><span class="flex-1">${Utils.escapeHtml(message)}</span>`;
+        container.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transition = 'opacity 0.3s ease';
+          setTimeout(() => el.remove(), 300);
+        }, 3500);
+      },
+
+      openModal(title, bodyHtml, footerHtml = '') {
+        document.getElementById('modal-title').textContent = title;
+        document.getElementById('modal-body').innerHTML = bodyHtml;
+        document.getElementById('modal-footer').innerHTML = footerHtml || `
+          <button onclick="UI.closeModal()" class="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-medium transition">關閉</button>
+        `;
+        document.getElementById('modal-overlay').classList.remove('hidden');
+      },
+
+      closeModal() {
+        document.getElementById('modal-overlay').classList.add('hidden');
+      }
+    };
+
+    /*************************************************************************
+     * 4. 寄信服務 (支援 EmailJS 正式寄信 & 本地模擬信箱)
+     *************************************************************************/
+    const EmailService = {
+      isLive() {
+        return Boolean(SYSTEM_CONFIG.EMAILJS_CONFIG.publicKey && SYSTEM_CONFIG.EMAILJS_CONFIG.serviceId);
+      },
+
+      init() {
+        if (this.isLive() && window.emailjs) {
+          emailjs.init({ publicKey: SYSTEM_CONFIG.EMAILJS_CONFIG.publicKey });
+        }
+      },
+
+      async sendEmail({ to, subject, body, type, resetToken, studentId, classId }) {
+        // 紀錄到本地模擬信箱，方便老師檢視與測試
+        const mailRecord = {
+          id: 'MAIL_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          to,
+          subject,
+          body,
+          type,
+          resetToken: resetToken || null,
+          studentId: studentId || null,
+          classId: classId || null,
+          sentAt: Date.now(),
+          read: false
+        };
+        DataStore.addEmailLog(mailRecord);
+
+        // 若已設定 EmailJS 則發送真實郵件
+        if (this.isLive() && window.emailjs) {
+          try {
+            const templateId = type === 'STUDENT_RESET'
+              ? SYSTEM_CONFIG.EMAILJS_CONFIG.templateIdStudentReset
+              : SYSTEM_CONFIG.EMAILJS_CONFIG.templateIdTeacherAlert;
+            if (templateId) {
+              await emailjs.send(SYSTEM_CONFIG.EMAILJS_CONFIG.serviceId, templateId, {
+                to_email: to,
+                subject,
+                message: body,
+                reset_link: resetToken ? `${window.location.origin}${window.location.pathname}#reset=${encodeURIComponent(classId)}:${encodeURIComponent(studentId)}:${encodeURIComponent(resetToken)}` : ''
+              });
+            }
+          } catch (err) {
+            console.error('EmailJS 發送失敗:', err);
+          }
+        }
+        App.updateInboxBadge();
+      }
+    };
+
+    /*************************************************************************
+     * 5. 資料存取層 (統一抽象層：本地 LocalStorage 模擬 & Firebase Firestore 預留)
+     *************************************************************************/
+    const DataStore = {
+      STORAGE_KEY: 'student_cadre_election_db_v1',
+      EMAIL_KEY: 'student_cadre_election_emails_v1',
+      useFirebase: false,
+      db: null,
+      auth: null,
+      cache: null,
+      unsubscribers: [],
+
+      init() {
+        const fbCfg = SYSTEM_CONFIG.FIREBASE_CONFIG;
+        if (fbCfg && fbCfg.apiKey && window.firebase) {
+          try {
+            if (!firebase.apps.length) firebase.initializeApp(fbCfg);
+            this.db = firebase.firestore();
+            this.auth = firebase.auth();
+            this.useFirebase = true;
+            document.getElementById('env-badge').innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span>Firebase 連線模式`;
+            document.getElementById('env-badge').className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200';
+            document.getElementById('demo-toolbar').classList.add('hidden');
+          } catch (e) {
+            console.error('Firebase 初始化失敗，退回本地模擬模式', e);
+            this.useFirebase = false;
+          }
+        }
+        this.loadLocal();
+        // 支援多分頁即時同步（方便本地開兩個分頁：一頁老師、一頁學生同時測試！）
+        window.addEventListener('storage', (e) => {
+          if (e.key === this.STORAGE_KEY) {
+            this.loadLocal();
+            App.render();
+          } else if (e.key === this.EMAIL_KEY) {
+            App.updateInboxBadge();
+          }
+        });
+      },
+
+      createEmptyClass(classId, teacherEmail, className) {
+        return {
+          classId,
+          teacherEmail,
+          className,
+          mode: null, // 'TEACHER_LIST' | 'STUDENT_PREF'
+          phase: 'IDLE', // 'IDLE' | 'PREPARING' | 'PREF_OPEN' | 'VOTING_ROUND' | 'ENDGAME_VOTE' | 'FINISHED'
+          settings: {
+            voteSeconds: SYSTEM_CONFIG.DEFAULT_VOTE_SECONDS,
+            revealSeconds: SYSTEM_CONFIG.DEFAULT_REVEAL_SECONDS
+          },
+          students: {}, // { [studentId]: { studentId, seat, displayName, email, passwordHash, hasLoggedIn, failCount, isLocked, resetToken, preferences: [roleId...], prefSubmittedAt, lastLoginAt } }
+          roles: [],    // [ { id, name, vacancies, teacherCandidates: [displayName...], maxPrefDepth: 2, elected: [ { studentId, displayName, method, prefRank, votes } ] } ]
+          roundQueue: [], // 排序好的待投票職位 id 陣列
+          currentRound: null,
+          endgame: null,
+          updatedAt: Date.now()
+        };
+      },
+
+      loadLocal() {
+        try {
+          const raw = localStorage.getItem(this.STORAGE_KEY);
+          if (raw) {
+            this.cache = JSON.parse(raw);
+          } else {
+            this.cache = { classes: {} };
+          }
+        } catch {
+          this.cache = { classes: {} };
+        }
+        // 確保預設兩位老師的班級皆存在
+        Object.entries(SYSTEM_CONFIG.AUTHORIZED_TEACHERS).forEach(([email, info]) => {
+          if (!this.cache.classes[info.classId]) {
+            this.cache.classes[info.classId] = this.createEmptyClass(info.classId, email, info.className);
+          }
+        });
+      },
+
+      saveLocal() {
+        localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.cache));
+      },
+
+      getClass(classId) {
+        return this.cache.classes[classId] || null;
+      },
+
+      async saveClass(classData) {
+        classData.updatedAt = Date.now();
+        this.cache.classes[classData.classId] = classData;
+        this.saveLocal();
+        if (this.useFirebase && this.db) {
+          try {
+            await this.db.collection('classes').doc(classData.classId).set(classData);
+          } catch (e) {
+            console.error('Firestore 寫入失敗:', e);
+            UI.toast('資料庫同步發生錯誤，請檢查網路或 Firebase 規則', 'error');
+          }
+        }
+      },
+
+      subscribeClass(classId, callback) {
+        this.clearSubscriptions();
+        if (this.useFirebase && this.db) {
+          const unsub = this.db.collection('classes').doc(classId).onSnapshot((doc) => {
+            if (doc.exists) {
+              this.cache.classes[classId] = doc.data();
+              callback(doc.data());
+            }
+          });
+          this.unsubscribers.push(unsub);
+        }
+      },
+
+      clearSubscriptions() {
+        this.unsubscribers.forEach(fn => fn && fn());
+        this.unsubscribers = [];
+      },
+
+      /**
+       * 跨班級搜尋學號（學生登入時自動判斷歸屬哪位老師的班級）
+       */
+      findStudentAcrossClasses(studentId) {
+        const sid = String(studentId || '').trim();
+        for (const classId of Object.keys(this.cache.classes)) {
+          const cls = this.cache.classes[classId];
+          if (cls.students && cls.students[sid]) {
+            return { classId, cls, student: cls.students[sid] };
+          }
+        }
+        return null;
+      },
+
+      getEmailLogs() {
+        try {
+          return JSON.parse(localStorage.getItem(this.EMAIL_KEY) || '[]');
+        } catch {
+          return [];
+        }
+      },
+
+      addEmailLog(mail) {
+        const logs = this.getEmailLogs();
+        logs.unshift(mail);
+        localStorage.setItem(this.EMAIL_KEY, JSON.stringify(logs.slice(0, 50)));
+      },
+
+      markAllEmailsRead() {
+        const logs = this.getEmailLogs().map(m => ({ ...m, read: true }));
+        localStorage.setItem(this.EMAIL_KEY, JSON.stringify(logs));
+      }
+    };
+
+    /*************************************************************************
+     * 6. 選舉核心演算法引擎
+     *    包含：核心五幹部優先排序、志願層級遞補、免投票錄取、同票偵測、終局配對
+     *************************************************************************/
+    const ElectionEngine = {
+      /**
+       * 取得所有「有效參與學生」（有登入者才列入候選與計票，未登入不列入候選亦不計廢票）
+       */
+      getActiveStudents(cls) {
+        return Object.values(cls.students).filter(s => s.hasLoggedIn);
+      },
+
+      /**
+       * 取得目前所有已當選的學生 ID 集合
+       */
+      getElectedStudentIds(cls) {
+        const set = new Set();
+        cls.roles.forEach(r => {
+          (r.elected || []).forEach(e => set.add(e.studentId));
+        });
+        return set;
+      },
+
+      /**
+       * 取得尚未當選的有效參與學生
+       */
+      getUnelectedActiveStudents(cls) {
+        const elected = this.getElectedStudentIds(cls);
+        return this.getActiveStudents(cls).filter(s => !elected.has(s.studentId));
+      },
+
+      /**
+       * 計算某職位在各志願序的「未當選有效學生」名單
+       * 回傳 Map: rank (1-based) -> [studentObj...]
+       */
+      getCandidatesByPrefRank(cls, roleId, excludedIds = new Set()) {
+        const active = this.getActiveStudents(cls).filter(s => !excludedIds.has(s.studentId));
+        const byRank = {};
+        active.forEach(s => {
+          const idx = (s.preferences || []).indexOf(roleId);
+          if (idx !== -1) {
+            const rank = idx + 1;
+            if (!byRank[rank]) byRank[rank] = [];
+            byRank[rank].push(s);
+          }
+        });
+        // 每層依座號排序
+        Object.keys(byRank).forEach(r => {
+          byRank[r].sort((a, b) => Number(a.seat) - Number(b.seat));
+        });
+        return byRank;
+      },
+
+      /**
+       * 依規則排序職位票選順序：
+       * 1. 核心五幹部（班長、副班長、學藝、風紀、衛生）：若有未當選學生列為第 1 志願，優先依固定順序排前面。
+       * 2. 其餘職位（含無人列第一志願之核心幹部）：依第 1 志願人數多寡 -> 第 2 志願 -> 第 3 志願... 由多到少排序 -> CSV 原順序。
+       */
+      sortRolesForVoting(cls, roleIds, excludedIds) {
+        const maxRank = cls.roles.length;
+        const roleMap = {};
+        cls.roles.forEach((r, idx) => { roleMap[r.id] = { role: r, origIdx: idx }; });
+
+        const rankCounts = {};
+        roleIds.forEach(rid => {
+          const byRank = this.getCandidatesByPrefRank(cls, rid, excludedIds);
+          const counts = [];
+          for (let r = 1; r <= maxRank; r++) {
+            counts.push((byRank[r] || []).length);
+          }
+          rankCounts[rid] = counts;
+        });
+
+        const corePriority = [];
+        const secondary = [];
+
+        roleIds.forEach(rid => {
+          const name = roleMap[rid].role.name;
+          const coreIdx = SYSTEM_CONFIG.CORE_ROLES_ORDER.indexOf(name);
+          const firstPrefCount = rankCounts[rid][0] || 0;
+          if (coreIdx !== -1 && firstPrefCount > 0) {
+            corePriority.push({ rid, coreIdx });
+          } else {
+            secondary.push({ rid, counts: rankCounts[rid], origIdx: roleMap[rid].origIdx });
+          }
+        });
+
+        corePriority.sort((a, b) => a.coreIdx - b.coreIdx);
+        secondary.sort((a, b) => {
+          for (let i = 0; i < maxRank; i++) {
+            if (b.counts[i] !== a.counts[i]) return b.counts[i] - a.counts[i];
+          }
+          return a.origIdx - b.origIdx;
+        });
+
+        return [...corePriority.map(x => x.rid), ...secondary.map(x => x.rid)];
+      },
+
+      /**
+       * 產生「志願轉候選人預覽名單」（不直接修改原始 elected，供老師確認與調整各職位收集志願深度）
+       */
+      buildPreferencePreview(cls) {
+        const activeStudents = this.getActiveStudents(cls);
+        const firstPrefElectedMap = {}; // roleId -> [student...]
+        const autoElectedIds = new Set();
+
+        // 第一輪檢查：逐一檢查每個職務的第一志願人數
+        // 規則：若 0 < 第一志願人數 <= 職位缺額數，視為當選，並不再參與其餘職務候選
+        cls.roles.forEach(role => {
+          const byRank = this.getCandidatesByPrefRank(cls, role.id, new Set());
+          const firstPrefs = byRank[1] || [];
+          if (firstPrefs.length > 0 && firstPrefs.length <= role.vacancies) {
+            firstPrefElectedMap[role.id] = firstPrefs;
+            firstPrefs.forEach(s => autoElectedIds.add(s.studentId));
+          } else {
+            firstPrefElectedMap[role.id] = [];
+          }
+        });
+
+        // 剩餘尚有缺額的職位，依規則排序
+        const pendingRoleIds = cls.roles
+          .filter(r => (firstPrefElectedMap[r.id]?.length || 0) < r.vacancies)
+          .map(r => r.id);
+
+        const sortedPendingIds = this.sortRolesForVoting(cls, pendingRoleIds, autoElectedIds);
+
+        // 依老師設定的 maxPrefDepth 彙整預覽候選人
+        const rolePreviews = cls.roles.map(role => {
+          const directWinners = firstPrefElectedMap[role.id] || [];
+          const remainingVacancies = Math.max(0, role.vacancies - directWinners.length);
+          const depth = role.maxPrefDepth || 2;
+          const byRank = this.getCandidatesByPrefRank(cls, role.id, autoElectedIds);
+
+          let previewCandidates = [];
+          if (remainingVacancies > 0) {
+            for (let r = 1; r <= depth; r++) {
+              (byRank[r] || []).forEach(s => {
+                previewCandidates.push({ studentId: s.studentId, displayName: s.displayName, prefRank: r });
+              });
+            }
+          }
+
+          // 若依目前深度無人有意願，標註將採用所有未當選有效學生
+          let isFallbackAll = false;
+          if (remainingVacancies > 0 && previewCandidates.length === 0) {
+            isFallbackAll = true;
+            previewCandidates = activeStudents
+              .filter(s => !autoElectedIds.has(s.studentId))
+              .map(s => ({ studentId: s.studentId, displayName: s.displayName, prefRank: 0 }));
+          }
+
+          return {
+            role,
+            directWinners,
+            remainingVacancies,
+            depth,
+            previewCandidates,
+            isFallbackAll,
+            orderIndex: sortedPendingIds.indexOf(role.id)
+          };
+        });
+
+        return {
+          activeCount: activeStudents.length,
+          autoElectedIds,
+          sortedPendingIds,
+          rolePreviews
+        };
+      },
+
+      /**
+       * 正式啟動投票（從預覽確認 或 模式一開放）
+       */
+      async startElection(cls) {
+        // 初始化各職位已當選欄位
+        cls.roles.forEach(r => { r.elected = []; });
+        cls.currentRound = null;
+        cls.endgame = null;
+
+        if (cls.mode === 'STUDENT_PREF') {
+          // 執行第一輪：第一志願人數 <= 缺額數 直接列為當選人
+          cls.roles.forEach(role => {
+            const byRank = this.getCandidatesByPrefRank(cls, role.id, new Set());
+            const firstPrefs = byRank[1] || [];
+            if (firstPrefs.length > 0 && firstPrefs.length <= role.vacancies) {
+              firstPrefs.forEach(s => {
+                role.elected.push({
+                  studentId: s.studentId,
+                  displayName: s.displayName,
+                  method: '第一志願直接當選',
+                  prefRank: 1,
+                  votes: null
+                });
+              });
+            }
+          });
+        }
+
+        await this.advanceToNextRound(cls);
+      },
+
+      /**
+       * 計算並推進至下一輪投票（實作完整志願層級遞補、免投票輪、終局配對、與結束判斷）
+       */
+      async advanceToNextRound(cls) {
+        const unelectedStudents = this.getUnelectedActiveStudents(cls);
+        const unfilledRoles = cls.roles.filter(r => (r.elected?.length || 0) < r.vacancies);
+
+        // 結束條件：所有職位皆補滿 OR 所有有登入的有效學生皆已當選職務
+        if (unfilledRoles.length === 0 || unelectedStudents.length === 0) {
+          cls.phase = 'FINISHED';
+          cls.currentRound = null;
+          cls.endgame = null;
+          await DataStore.saveClass(cls);
+          return;
+        }
+
+        // ===== 模式一：老師直接提供候選人名單 =====
+        if (cls.mode === 'TEACHER_LIST') {
+          const nextRole = unfilledRoles[0];
+          const remainingVacancies = nextRole.vacancies - (nextRole.elected?.length || 0);
+          const electedIds = this.getElectedStudentIds(cls);
+
+          // 剔除已經在其他職位當選的學生
+          let candidates = (nextRole.teacherCandidates || [])
+            .map(c => {
+              // 嘗試比對學生學號
+              const matched = Object.values(cls.students).find(
+                s => s.displayName === c || s.studentId === c
+              );
+              return {
+                studentId: matched ? matched.studentId : `EXT_${c}`,
+                displayName: matched ? matched.displayName : Utils.maskNameOnly(c),
+                prefRank: 0
+              };
+            })
+            .filter(c => !electedIds.has(c.studentId));
+
+          // 若全數都被剔除，補入尚未當選的有效學生
+          if (candidates.length === 0) {
+            candidates = unelectedStudents.map(s => ({
+              studentId: s.studentId,
+              displayName: s.displayName,
+              prefRank: 0
+            }));
+          }
+
+          if (candidates.length <= remainingVacancies) {
+            // 免投票直接當選輪
+            candidates.forEach(c => {
+              nextRole.elected.push({
+                studentId: c.studentId,
+                displayName: c.displayName,
+                method: '候選人等於缺額免投票當選',
+                prefRank: 0,
+                votes: null
+              });
+            });
+            cls.phase = 'VOTING_ROUND';
+            cls.currentRound = {
+              roleId: nextRole.id,
+              roleName: nextRole.name,
+              preElected: [...nextRole.elected],
+              remainingVacancies: 0,
+              candidates: [],
+              status: 'AUTO_ELECT_REVEAL',
+              votes: {},
+              results: [],
+              invalidVotes: 0,
+              tieCandidates: [],
+              tieSlotsNeeded: 0,
+              startTime: Date.now(),
+              endTime: Date.now() + cls.settings.revealSeconds * 1000
+            };
+            await DataStore.saveClass(cls);
+            return;
+          }
+
+          cls.phase = 'VOTING_ROUND';
+          cls.currentRound = {
+            roleId: nextRole.id,
+            roleName: nextRole.name,
+            preElected: [...(nextRole.elected || [])],
+            remainingVacancies,
+            candidates,
+            status: 'VOTING',
+            votes: {},
+            results: [],
+            invalidVotes: 0,
+            tieCandidates: [],
+            tieSlotsNeeded: 0,
+            startTime: Date.now(),
+            endTime: Date.now() + cls.settings.voteSeconds * 1000
+          };
+          await DataStore.saveClass(cls);
+          return;
+        }
+
+        // ===== 模式二：學生志願產生（核心排序 + 層級遞補 + 情況B終局配對） =====
+        const electedIds = this.getElectedStudentIds(cls);
+
+        // 先篩選出「仍有至少 1 位未當選學生填寫任何志願」的未足額職位
+        const rolesWithPrefs = unfilledRoles.filter(r => {
+          const byRank = this.getCandidatesByPrefRank(cls, r.id, electedIds);
+          return Object.keys(byRank).length > 0;
+        });
+
+        // 情況 B：所有未足額職位都已經沒有任何志願等級的候選人
+        if (rolesWithPrefs.length === 0) {
+          if (unfilledRoles.length === 1) {
+            // 只剩 1 個職位有缺額
+            const lastRole = unfilledRoles[0];
+            const remVac = lastRole.vacancies - (lastRole.elected?.length || 0);
+            if (unelectedStudents.length <= remVac) {
+              // 剩餘人數 <= 缺額：免投票直接錄取
+              const newlyAuto = [];
+              unelectedStudents.forEach(s => {
+                const entry = {
+                  studentId: s.studentId,
+                  displayName: s.displayName,
+                  method: '剩餘人數符合缺額免投票當選',
+                  prefRank: 0,
+                  votes: null
+                };
+                lastRole.elected.push(entry);
+                newlyAuto.push(entry);
+              });
+              cls.phase = 'VOTING_ROUND';
+              cls.currentRound = {
+                roleId: lastRole.id,
+                roleName: lastRole.name,
+                preElected: [...lastRole.elected],
+                newlyAutoElected: newlyAuto,
+                remainingVacancies: 0,
+                candidates: [],
+                status: 'AUTO_ELECT_REVEAL',
+                votes: {},
+                results: [],
+                invalidVotes: 0,
+                tieCandidates: [],
+                tieSlotsNeeded: 0,
+                startTime: Date.now(),
+                endTime: Date.now() + cls.settings.revealSeconds * 1000
+              };
+              await DataStore.saveClass(cls);
+              return;
+            } else {
+              // 剩餘人數 > 缺額：進行最後單一職位投票
+              cls.phase = 'VOTING_ROUND';
+              cls.currentRound = {
+                roleId: lastRole.id,
+                roleName: lastRole.name,
+                preElected: [...(lastRole.elected || [])],
+                remainingVacancies: remVac,
+                candidates: unelectedStudents.map(s => ({
+                  studentId: s.studentId,
+                  displayName: s.displayName,
+                  prefRank: 0
+                })),
+                status: 'VOTING',
+                votes: {},
+                results: [],
+                invalidVotes: 0,
+                tieCandidates: [],
+                tieSlotsNeeded: 0,
+                startTime: Date.now(),
+                endTime: Date.now() + cls.settings.voteSeconds * 1000
+              };
+              await DataStore.saveClass(cls);
+              return;
+            }
+          } else {
+            // 剩餘 2 個（含）以上職位有缺額 -> 進入「終局全員拖拉配對票選」
+            cls.phase = 'ENDGAME_VOTE';
+            cls.currentRound = null;
+            cls.endgame = {
+              status: 'VOTING', // 'VOTING' | 'TIE_BREAK' | 'REVEAL'
+              remainingStudents: unelectedStudents.map(s => ({
+                studentId: s.studentId,
+                displayName: s.displayName
+              })),
+              remainingRoles: unfilledRoles.map(r => ({
+                roleId: r.id,
+                roleName: r.name,
+                remainingVacancies: r.vacancies - (r.elected?.length || 0)
+              })),
+              ballots: {}, // { [voterStudentId]: { [roleId]: [studentId...] } }
+              assignments: [], // [ { studentId, displayName, roleId, roleName, votes } ]
+              invalidVotes: 0,
+              tieOptions: [], // 同票待裁決選項
+              pendingAssignments: [],
+              startTime: Date.now(),
+              endTime: Date.now() + cls.settings.voteSeconds * 1000
+            };
+            await DataStore.saveClass(cls);
+            return;
+          }
+        }
+
+        // 尚有具備志願候選人的職位：依核心五幹部 + 各志願人數多寡重新動態排序
+        const sortedIds = this.sortRolesForVoting(cls, rolesWithPrefs.map(r => r.id), electedIds);
+        const targetRole = cls.roles.find(r => r.id === sortedIds[0]);
+        let remVac = targetRole.vacancies - (targetRole.elected?.length || 0);
+        const byRank = this.getCandidatesByPrefRank(cls, targetRole.id, electedIds);
+        const ranks = Object.keys(byRank).map(Number).sort((a, b) => a - b);
+
+        // 執行「志願等級逐層遞補（Tiered Waterfall）」
+        let roundCandidates = [];
+        const newlyAutoElected = [];
+        const teacherDepth = targetRole.maxPrefDepth || cls.roles.length;
+
+        for (const rank of ranks) {
+          if (remVac <= 0) break;
+          const tierStudents = byRank[rank];
+          if (tierStudents.length <= remVac) {
+            // 該等級候選人數 <= 剩餘缺額：直接免投票錄取！
+            tierStudents.forEach(s => {
+              const entry = {
+                studentId: s.studentId,
+                displayName: s.displayName,
+                method: `第 ${rank} 志願免投票錄取`,
+                prefRank: rank,
+                votes: null
+              };
+              targetRole.elected.push(entry);
+              newlyAutoElected.push(entry);
+              remVac--;
+            });
+          } else {
+            // 該等級人數 > 剩餘缺額：並列該等級（及老師允許深度內）候選人進行票選
+            tierStudents.forEach(s => {
+              roundCandidates.push({
+                studentId: s.studentId,
+                displayName: s.displayName,
+                prefRank: rank
+              });
+            });
+            // 若老師設定的收集深度大於當前 rank，且目前在該深度內還有其他志願候選人，可依設定決定是否僅並列同級
+            // 依使用者最後補充：「若下一等級的候選人為兩人以上，就並列該等級候選人為票選對象」，嚴格保障高志願優先，不讓低志願稀釋高志願！
+            break;
+          }
+        }
+
+        // 若該職位在逐層錄取後已經完全補滿（無需投票）
+        if (remVac === 0) {
+          cls.phase = 'VOTING_ROUND';
+          cls.currentRound = {
+            roleId: targetRole.id,
+            roleName: targetRole.name,
+            preElected: [...targetRole.elected],
+            newlyAutoElected,
+            remainingVacancies: 0,
+            candidates: [],
+            status: 'AUTO_ELECT_REVEAL',
+            votes: {},
+            results: [],
+            invalidVotes: 0,
+            tieCandidates: [],
+            tieSlotsNeeded: 0,
+            startTime: Date.now(),
+            endTime: Date.now() + cls.settings.revealSeconds * 1000
+          };
+          await DataStore.saveClass(cls);
+          return;
+        }
+
+        // 若所有志願層都錄取完了卻還有缺額（表示該職位志願用罄但還沒滿）
+        if (roundCandidates.length === 0) {
+          // 重新評估（此時該職位已無志願候選人，交由下一次遞迴進入剩餘職位處理）
+          await DataStore.saveClass(cls);
+          return await this.advanceToNextRound(cls);
+        }
+
+        // 正式開啟本輪限時投票
+        // 候選人依志願序由小到大排列
+        roundCandidates.sort((a, b) => a.prefRank - b.prefRank);
+
+        cls.phase = 'VOTING_ROUND';
+        cls.currentRound = {
+          roleId: targetRole.id,
+          roleName: targetRole.name,
+          preElected: [...targetRole.elected],
+          newlyAutoElected,
+          remainingVacancies: remVac,
+          candidates: roundCandidates,
+          status: 'VOTING',
+          votes: {}, // { [voterStudentId]: [candidateStudentId...] }
+          results: [],
+          invalidVotes: 0,
+          tieCandidates: [],
+          tieSlotsNeeded: 0,
+          startTime: Date.now(),
+          endTime: Date.now() + cls.settings.voteSeconds * 1000
+        };
+        await DataStore.saveClass(cls);
+      },
+
+      /**
+       * 結算單輪投票結果並偵測是否同票
+       */
+      async tallyCurrentRound(cls) {
+        const round = cls.currentRound;
+        if (!round || round.status !== 'VOTING') return;
+
+        const activeVoters = this.getActiveStudents(cls);
+        const submittedIds = Object.keys(round.votes || {});
+        // 僅計算「有登入之有效學生」的未完成票數為廢票
+        const validSubmittedCount = activeVoters.filter(s => submittedIds.includes(s.studentId)).length;
+        const invalidVotes = Math.max(0, activeVoters.length - validSubmittedCount);
+
+        const tallyMap = {};
+        round.candidates.forEach(c => {
+          tallyMap[c.studentId] = { ...c, votes: 0, elected: false };
+        });
+
+        activeVoters.forEach(voter => {
+          const choices = round.votes[voter.studentId];
+          if (Array.isArray(choices)) {
+            choices.forEach(cid => {
+              if (tallyMap[cid]) tallyMap[cid].votes += 1;
+            });
+          }
+        });
+
+        // 依得票數由高到低排序
+        const results = Object.values(tallyMap).sort((a, b) => b.votes - a.votes);
+        round.results = results;
+        round.invalidVotes = invalidVotes;
+
+        const slots = round.remainingVacancies;
+        const role = cls.roles.find(r => r.id === round.roleId);
+
+        // 檢查第 slots 位與第 slots+1 位是否同票
+        if (results.length > slots && results[slots - 1].votes === results[slots].votes) {
+          const cutoffScore = results[slots - 1].votes;
+          const definiteWinners = results.filter(r => r.votes > cutoffScore);
+          const tieGroup = results.filter(r => r.votes === cutoffScore);
+          const slotsNeeded = slots - definiteWinners.length;
+
+          // 確定高於門檻的先標記當選
+          definiteWinners.forEach(w => {
+            w.elected = true;
+            role.elected.push({
+              studentId: w.studentId,
+              displayName: w.displayName,
+              method: '票選當選',
+              prefRank: w.prefRank,
+              votes: w.votes
+            });
+          });
+
+          round.status = 'TIE_BREAK';
+          round.tieCandidates = tieGroup;
+          round.tieSlotsNeeded = slotsNeeded;
+          round.endTime = null; // 暫停倒數，等待老師後台指定
+          await DataStore.saveClass(cls);
+          return;
+        }
+
+        // 無同票：前 slots 名直接當選
+        results.slice(0, slots).forEach(w => {
+          w.elected = true;
+          role.elected.push({
+            studentId: w.studentId,
+            displayName: w.displayName,
+            method: '票選當選',
+            prefRank: w.prefRank,
+            votes: w.votes
+          });
+        });
+
+        round.status = 'REVEAL';
+        round.startTime = Date.now();
+        round.endTime = Date.now() + cls.settings.revealSeconds * 1000;
+        await DataStore.saveClass(cls);
+      },
+
+      /**
+       * 老師後台指定同票當選人
+       */
+      async resolveRoundTie(cls, chosenStudentIds) {
+        const round = cls.currentRound;
+        if (!round || round.status !== 'TIE_BREAK') return;
+        const role = cls.roles.find(r => r.id === round.roleId);
+
+        chosenStudentIds.forEach(sid => {
+          const cand = round.results.find(r => r.studentId === sid);
+          if (cand) {
+            cand.elected = true;
+            role.elected.push({
+              studentId: cand.studentId,
+              displayName: cand.displayName,
+              method: '同票由老師指定當選',
+              prefRank: cand.prefRank,
+              votes: cand.votes
+            });
+          }
+        });
+
+        round.tieCandidates = [];
+        round.tieSlotsNeeded = 0;
+        round.status = 'REVEAL';
+        round.startTime = Date.now();
+        round.endTime = Date.now() + cls.settings.revealSeconds * 1000;
+        await DataStore.saveClass(cls);
+      },
+
+      /**
+       * 結算「終局全員配對票選」（最高票組合優先配對，遇關鍵同票由老師裁決）
+       */
+      async tallyEndgame(cls, forcedDecision = null) {
+        const eg = cls.endgame;
+        if (!eg) return;
+
+        const activeVoters = this.getActiveStudents(cls);
+        const submittedIds = Object.keys(eg.ballots || {});
+        const validSubmittedCount = activeVoters.filter(s => submittedIds.includes(s.studentId)).length;
+        eg.invalidVotes = Math.max(0, activeVoters.length - validSubmittedCount);
+
+        // 統計每個 (roleId, studentId) 得票數
+        const pairVotes = {};
+        eg.remainingRoles.forEach(r => {
+          eg.remainingStudents.forEach(s => {
+            pairVotes[`${r.roleId}::${s.studentId}`] = {
+              roleId: r.roleId,
+              roleName: r.roleName,
+              studentId: s.studentId,
+              displayName: s.displayName,
+              votes: 0
+            };
+          });
+        });
+
+        activeVoters.forEach(voter => {
+          const ballot = eg.ballots[voter.studentId];
+          if (!ballot) return;
+          Object.entries(ballot).forEach(([roleId, sids]) => {
+            (sids || []).forEach(sid => {
+              const key = `${roleId}::${sid}`;
+              if (pairVotes[key]) pairVotes[key].votes += 1;
+            });
+          });
+        });
+
+        // 還原已決定的指派（若來自老師同票裁決）
+        const assigned = [...(eg.pendingAssignments || [])];
+        if (forcedDecision) {
+          const item = pairVotes[`${forcedDecision.roleId}::${forcedDecision.studentId}`];
+          if (item) assigned.push({ ...item, method: '終局同票由老師指定' });
+        }
+
+        const assignedStudentSet = new Set(assigned.map(a => a.studentId));
+        const roleVacancyLeft = {};
+        eg.remainingRoles.forEach(r => { roleVacancyLeft[r.roleId] = r.remainingVacancies; });
+        assigned.forEach(a => { roleVacancyLeft[a.roleId] = Math.max(0, roleVacancyLeft[a.roleId] - 1); });
+
+        // 貪婪配對迴圈：由最高票往低票配對
+        while (true) {
+          const candidates = Object.values(pairVotes).filter(
+            p => !assignedStudentSet.has(p.studentId) && roleVacancyLeft[p.roleId] > 0
+          );
+          if (candidates.length === 0) break;
+
+          candidates.sort((a, b) => b.votes - a.votes);
+          const topVotes = candidates[0].votes;
+          const topGroup = candidates.filter(c => c.votes === topVotes);
+
+          // 檢查 topGroup 是否彼此衝突（同一學生出現在多個最高票組合，或同一職位剩餘缺額不足以容納全部最高票組合）
+          let hasConflict = false;
+          if (topGroup.length > 1) {
+            const stuCount = {};
+            const roleCount = {};
+            topGroup.forEach(p => {
+              stuCount[p.studentId] = (stuCount[p.studentId] || 0) + 1;
+              roleCount[p.roleId] = (roleCount[p.roleId] || 0) + 1;
+            });
+            if (Object.values(stuCount).some(c => c > 1)) hasConflict = true;
+            if (Object.entries(roleCount).some(([rid, c]) => c > roleVacancyLeft[rid])) hasConflict = true;
+          }
+
+          if (hasConflict) {
+            // 發生關鍵同票：交由老師裁決一組，再繼續配對
+            eg.status = 'TIE_BREAK';
+            eg.pendingAssignments = assigned;
+            eg.tieOptions = topGroup;
+            eg.endTime = null;
+            await DataStore.saveClass(cls);
+            return;
+          }
+
+          // 無衝突：將 topGroup 全部配對
+          topGroup.forEach(p => {
+            assigned.push({ ...p, method: '終局配對票選當選' });
+            assignedStudentSet.add(p.studentId);
+            roleVacancyLeft[p.roleId]--;
+          });
+        }
+
+        // 全部配對完成：寫入各職位當選名單
+        assigned.forEach(a => {
+          const role = cls.roles.find(r => r.id === a.roleId);
+          if (role && !role.elected.some(e => e.studentId === a.studentId)) {
+            role.elected.push({
+              studentId: a.studentId,
+              displayName: a.displayName,
+              method: a.method,
+              prefRank: 0,
+              votes: a.votes
+            });
+          }
+        });
+
+        eg.assignments = assigned;
+        eg.pendingAssignments = [];
+        eg.tieOptions = [];
+        eg.status = 'REVEAL';
+        eg.startTime = Date.now();
+        eg.endTime = Date.now() + cls.settings.revealSeconds * 1000;
+        await DataStore.saveClass(cls);
+      }
+    };
+
+    /*************************************************************************
+     * 7. 應用程式主控制器 (狀態管理、路由、拖拉交換、計時器引擎)
+     *************************************************************************/
+    const App = {
+      state: {
+        view: 'HOME', // 'HOME' | 'ADMIN_LOGIN' | 'ADMIN_DASH' | 'STUDENT_LOGIN' | 'STUDENT_MAIN' | 'RESET_PASSWORD'
+        adminTab: 'STUDENTS', // 'STUDENTS' | 'CADRES' | 'PREVIEW' | 'LIVE' | 'GUIDE'
+        session: null, // { role: 'ADMIN', email, name, classId } | { role: 'STUDENT', classId, studentId }
+        // 學生登入流程暫存
+        studentAuthStep: 'INPUT_ID', // 'INPUT_ID' | 'FIRST_SETUP' | 'INPUT_PASSWORD'
+        pendingStudent: null,
+        // 重設密碼暫存
+        resetTarget: null, // { classId, studentId, token }
+        // 拖拉互動本地暫存（避免 timer 干擾未送出草稿）
+        prefDraft: [], // [roleId | null, ...]
+        selectedPoolItem: null, // 點擊模式（手機友善）暫存選取項目
+        selectedSlotIndex: null,
+        selectedCandidates: [], // 單輪投票勾選暫存
+        endgameDraft: {}, // { [roleId]: [studentId | null, ...] }
+        selectedEndgameStudent: null,
+        // 同票勾選暫存
+        tieSelection: []
+      },
+
+      timerInterval: null,
+      _transitionLock: false,
+
+      init() {
+        DataStore.init();
+        EmailService.init();
+        this.checkUrlResetHash();
+        this.updateInboxBadge();
+        this.startGlobalTimer();
+        this.render();
+      },
+
+      checkUrlResetHash() {
+        const hash = window.location.hash;
+        if (hash && hash.startsWith('#reset=')) {
+          const parts = hash.replace('#reset=', '').split(':').map(decodeURIComponent);
+          if (parts.length === 3) {
+            this.openResetPasswordPage(parts[0], parts[1], parts[2]);
+          }
+        }
+      },
+
+      openResetPasswordPage(classId, studentId, token) {
+        const cls = DataStore.getClass(classId);
+        const stu = cls?.students?.[studentId];
+        if (!stu || stu.resetToken !== token) {
+          UI.toast('此重設密碼連結無效或已過期', 'error');
+          return;
+        }
+        UI.closeModal();
+        this.state.resetTarget = { classId, studentId, token };
+        this.state.view = 'RESET_PASSWORD';
+        this.render();
+      },
+
+      /**
+       * 全域計時器（每 250ms 更新進度條 DOM，不重繪整頁，並於倒數歸零自動切換階段）
+       */
+      startGlobalTimer() {
+        if (this.timerInterval) clearInterval(this.timerInterval);
+        this.timerInterval = setInterval(async () => {
+          const classId = this.state.session?.classId;
+          if (!classId) return;
+          const cls = DataStore.getClass(classId);
+          if (!cls) return;
+
+          let activeObj = null;
+          let totalSec = 30;
+          if (cls.phase === 'VOTING_ROUND' && cls.currentRound) {
+            activeObj = cls.currentRound;
+            totalSec = (activeObj.status === 'VOTING') ? cls.settings.voteSeconds : cls.settings.revealSeconds;
+          } else if (cls.phase === 'ENDGAME_VOTE' && cls.endgame) {
+            activeObj = cls.endgame;
+            totalSec = (activeObj.status === 'VOTING') ? cls.settings.voteSeconds : cls.settings.revealSeconds;
+          }
+
+          if (!activeObj || !activeObj.endTime) return;
+
+          const now = Date.now();
+          const remainMs = Math.max(0, activeObj.endTime - now);
+          const remainSec = Math.ceil(remainMs / 1000);
+          const pct = Math.max(0, Math.min(100, (remainMs / (totalSec * 1000)) * 100));
+
+          // 局部更新進度條與秒數文字
+          const barEl = document.getElementById('live-progress-bar');
+          const txtEl = document.getElementById('live-countdown-text');
+          if (barEl) {
+            barEl.style.width = `${pct}%`;
+            if (remainSec <= 5 && activeObj.status === 'VOTING') {
+              barEl.classList.remove('bg-indigo-600', 'bg-emerald-500');
+              barEl.classList.add('bg-rose-500');
+            }
+          }
+          if (txtEl) txtEl.textContent = `${remainSec} 秒`;
+
+          // 倒數歸零觸發自動狀態轉移
+          if (remainMs <= 0 && !this._transitionLock) {
+            this._transitionLock = true;
+            try {
+              if (cls.phase === 'VOTING_ROUND') {
+                if (activeObj.status === 'VOTING') {
+                  await ElectionEngine.tallyCurrentRound(cls);
+                } else if (activeObj.status === 'REVEAL' || activeObj.status === 'AUTO_ELECT_REVEAL') {
+                  this.state.selectedCandidates = [];
+                  await ElectionEngine.advanceToNextRound(cls);
+                }
+              } else if (cls.phase === 'ENDGAME_VOTE') {
+                if (activeObj.status === 'VOTING') {
+                  await ElectionEngine.tallyEndgame(cls);
+                } else if (activeObj.status === 'REVEAL') {
+                  cls.phase = 'FINISHED';
+                  cls.endgame = null;
+                  await DataStore.saveClass(cls);
+                }
+              }
+              this.render();
+            } finally {
+              this._transitionLock = false;
+            }
+          }
+        }, 250);
+      },
+
+      goHome() {
+        this.state.session = null;
+        this.state.view = 'HOME';
+        this.state.studentAuthStep = 'INPUT_ID';
+        this.state.pendingStudent = null;
+        DataStore.clearSubscriptions();
+        this.render();
+      },
+
+      logout() {
+        if (DataStore.useFirebase && DataStore.auth) {
+          DataStore.auth.signOut().catch(() => {});
+        }
+        UI.toast('已安全登出系統', 'info');
+        this.goHome();
+      },
+
+      updateInboxBadge() {
+        const unread = DataStore.getEmailLogs().filter(m => !m.read).length;
+        const badge = document.getElementById('inbox-badge');
+        if (unread > 0) {
+          badge.textContent = unread > 9 ? '9+' : unread;
+          badge.classList.remove('hidden');
+        } else {
+          badge.classList.add('hidden');
+        }
+      },
+
+      openEmailInboxModal() {
+        const logs = DataStore.getEmailLogs();
+        DataStore.markAllEmailsRead();
+        this.updateInboxBadge();
+
+        const html = logs.length === 0
+          ? `<div class="text-center py-10 text-slate-400">
+               <i class="fa-regular fa-envelope-open text-4xl mb-3 block"></i>
+               目前尚無系統發送的電子郵件紀錄。<br>
+               <span class="text-xs">當學生密碼連續錯誤 3 次或解除鎖定時，通知信與重設密碼連結將會顯示於此。</span>
+             </div>`
+          : `<div class="space-y-3">
+              ${logs.map(m => `
+                <div class="p-4 rounded-xl border ${m.type === 'STUDENT_RESET' ? 'border-amber-200 bg-amber-50/60' : 'border-indigo-100 bg-slate-50'}">
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <span class="text-xs font-bold px-2 py-0.5 rounded-md ${m.type === 'STUDENT_RESET' ? 'bg-amber-200 text-amber-900' : 'bg-indigo-100 text-indigo-800'}">
+                      ${m.type === 'STUDENT_RESET' ? '學生重設密碼信' : '老師即時通知信'}
+                    </span>
+                    <span class="text-xs text-slate-400">${Utils.formatTime(m.sentAt)}</span>
+                  </div>
+                  <div class="text-xs text-slate-500 mb-1">收件人：<strong class="text-slate-800">${Utils.escapeHtml(m.to)}</strong></div>
+                  <div class="font-bold text-slate-900 mb-1.5">${Utils.escapeHtml(m.subject)}</div>
+                  <div class="text-xs text-slate-600 whitespace-pre-line leading-relaxed">${Utils.escapeHtml(m.body)}</div>
+                  ${m.resetToken ? `
+                    <div class="mt-3 pt-2 border-t border-amber-200/70">
+                      <button onclick="App.openResetPasswordPage('${Utils.escapeHtml(m.classId)}', '${Utils.escapeHtml(m.studentId)}', '${Utils.escapeHtml(m.resetToken)}')"
+                              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition">
+                        <i class="fa-solid fa-key"></i> 點擊此處立即重設密碼
+                      </button>
+                    </div>
+                  ` : ''}
+                </div>
+              `).join('')}
+            </div>`;
+
+        UI.openModal('模擬電子信箱（通知信 & 重設密碼信）', html);
+      },
+
+      /**
+       * 主畫面渲染路由器
+       */
+      render() {
+        const root = document.getElementById('app-root');
+        const userArea = document.getElementById('header-user-area');
+        const userName = document.getElementById('header-user-name');
+
+        if (this.state.session) {
+          userArea.classList.remove('hidden');
+          if (this.state.session.role === 'ADMIN') {
+            userName.innerHTML = `<i class="fa-solid fa-user-tie mr-1.5"></i>${Utils.escapeHtml(this.state.session.name)}老師`;
+          } else {
+            const cls = DataStore.getClass(this.state.session.classId);
+            const stu = cls?.students?.[this.state.session.studentId];
+            userName.innerHTML = `<i class="fa-solid fa-user-graduate mr-1.5"></i>${Utils.escapeHtml(stu?.displayName || this.state.session.studentId)}`;
+          }
+        } else {
+          userArea.classList.add('hidden');
+        }
+
+        switch (this.state.view) {
+          case 'HOME':
+            root.innerHTML = Views.renderHome();
+            break;
+          case 'ADMIN_LOGIN':
+            root.innerHTML = Views.renderAdminLogin();
+            break;
+          case 'ADMIN_DASH':
+            root.innerHTML = Views.renderAdminDashboard();
+            break;
+          case 'STUDENT_LOGIN':
+            root.innerHTML = Views.renderStudentLogin();
+            break;
+          case 'RESET_PASSWORD':
+            root.innerHTML = Views.renderResetPassword();
+            break;
+          case 'STUDENT_MAIN':
+            root.innerHTML = Views.renderStudentMain();
+            break;
+          default:
+            root.innerHTML = Views.renderHome();
+        }
+      },
+
+      /*******************************************************************
+       * 管理者驗證流程 (綁定 Gmail)
+       *******************************************************************/
+      async loginAsAdmin(emailFromDemo = null) {
+        try {
+          let email = emailFromDemo;
+          if (DataStore.useFirebase && !emailFromDemo) {
+            const provider = new firebase.auth.GoogleAuthProvider();
+            const result = await DataStore.auth.signInWithPopup(provider);
+            email = result.user.email;
+          }
+          if (!email) {
+            UI.toast('請選擇一個 Google 帳號登入', 'warning');
+            return;
+          }
+
+          const normalized = email.trim().toLowerCase();
+          const teacherInfo = SYSTEM_CONFIG.AUTHORIZED_TEACHERS[normalized];
+          if (!teacherInfo) {
+            UI.openModal(
+              '權限驗證失敗',
+              `<div class="flex flex-col items-center text-center py-4">
+                <div class="w-16 h-16 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center text-3xl mb-4">
+                  <i class="fa-solid fa-shield-halved"></i>
+                </div>
+                <p class="text-base font-bold text-slate-900 mb-1">無法進入管理者後台</p>
+                <p class="text-slate-600">帳號 <code class="px-2 py-0.5 rounded bg-slate-100 text-rose-600">${Utils.escapeHtml(normalized)}</code> 不在系統授權的兩位老師名單中。</p>
+              </div>`
+            );
+            return;
+          }
+
+          this.state.session = {
+            role: 'ADMIN',
+            email: normalized,
+            name: teacherInfo.name,
+            classId: teacherInfo.classId,
+            className: teacherInfo.className
+          };
+          this.state.view = 'ADMIN_DASH';
+          this.state.adminTab = 'STUDENTS';
+          DataStore.subscribeClass(teacherInfo.classId, () => this.render());
+          UI.toast(`歡迎回來，${teacherInfo.name}老師！已切換至 ${teacherInfo.className}`, 'success');
+          this.render();
+        } catch (err) {
+          console.error(err);
+          UI.toast('Google 登入過程發生錯誤：' + err.message, 'error');
+        }
+      },
+
+      /*******************************************************************
+       * 學生登入、首次設定密碼、3次錯誤鎖定與通知、重設密碼
+       *******************************************************************/
+      handleStudentIdSubmit(e) {
+        e.preventDefault();
+        const sid = document.getElementById('input-student-id')?.value?.trim();
+        if (!sid) return UI.toast('請輸入學號', 'warning');
+
+        const found = DataStore.findStudentAcrossClasses(sid);
+        if (!found) {
+          return UI.toast('查無此學號，請確認輸入是否正確或聯絡老師匯入名單', 'error');
+        }
+
+        this.state.pendingStudent = { classId: found.classId, studentId: sid };
+        if (!found.student.passwordHash) {
+          this.state.studentAuthStep = 'FIRST_SETUP';
+        } else {
+          this.state.studentAuthStep = 'INPUT_PASSWORD';
+        }
+        this.render();
+      },
+
+      async handleStudentFirstSetup(e) {
+        e.preventDefault();
+        const pwd = document.getElementById('setup-pwd')?.value || '';
+        const pwd2 = document.getElementById('setup-pwd2')?.value || '';
+        const email = document.getElementById('setup-email')?.value?.trim() || '';
+
+        if (pwd.length < 4) return UI.toast('密碼長度請至少設定 4 碼', 'warning');
+        if (pwd !== pwd2) return UI.toast('兩次輸入的密碼不一致', 'error');
+        if (!email || !email.includes('@')) return UI.toast('請輸入有效的 Email 信箱（用於忘記密碼重設）', 'warning');
+
+        const { classId, studentId } = this.state.pendingStudent;
+        const cls = DataStore.getClass(classId);
+        const stu = cls.students[studentId];
+
+        stu.passwordHash = Utils.sha256(pwd);
+        stu.email = email;
+        stu.hasLoggedIn = true;
+        stu.failCount = 0;
+        stu.isLocked = false;
+        stu.lastLoginAt = Date.now();
+        await DataStore.saveClass(cls);
+
+        this.completeStudentLogin(classId, studentId, '帳號啟用成功！歡迎進入系統');
+      },
+
+      async handleStudentPasswordVerify(e) {
+        e.preventDefault();
+        const pwd = document.getElementById('verify-pwd')?.value || '';
+        const { classId, studentId } = this.state.pendingStudent;
+        const cls = DataStore.getClass(classId);
+        const stu = cls.students[studentId];
+
+        if (Utils.sha256(pwd) === stu.passwordHash) {
+          // 登入成功：若先前有異常註記，清除註記並通知老師
+          const wasLocked = stu.isLocked;
+          stu.failCount = 0;
+          stu.isLocked = false;
+          stu.resetToken = null;
+          stu.hasLoggedIn = true;
+          stu.lastLoginAt = Date.now();
+          await DataStore.saveClass(cls);
+
+          if (wasLocked) {
+            await EmailService.sendEmail({
+              to: cls.teacherEmail,
+              type: 'TEACHER_ALERT',
+              subject: `【解除異常通知】${stu.displayName}（學號：${studentId}）已成功登入`,
+              body: `老師您好：\n\n學生 ${stu.displayName}（學號：${studentId}）先前因密碼錯誤達 3 次遭系統註記，目前已成功通過密碼驗證登入系統，系統已自動消除異常註記。\n\n時間：${Utils.formatTime(Date.now())}`
+            });
+          }
+          this.completeStudentLogin(classId, studentId, '登入成功！');
+        } else {
+          stu.failCount = (stu.failCount || 0) + 1;
+          if (stu.failCount >= 3) {
+            stu.isLocked = true;
+            const token = Utils.generateToken();
+            stu.resetToken = token;
+            await DataStore.saveClass(cls);
+
+            // 即時寄信通知老師
+            await EmailService.sendEmail({
+              to: cls.teacherEmail,
+              type: 'TEACHER_ALERT',
+              subject: `【⚠️ 密碼異常警示】${stu.displayName}（學號：${studentId}）登入失敗達 3 次`,
+              body: `老師您好：\n\n學生 ${stu.displayName}（學號：${studentId}）於登入時連續輸入錯誤密碼達 ${stu.failCount} 次。\n系統已將其註記於資料庫中，並自動發送重設密碼連結至該生信箱（${stu.email}）。\n\n待學生成功登入後，系統將自動解除註記並再次通知您。`
+            });
+
+            // 寄送重設密碼連結至學生信箱
+            await EmailService.sendEmail({
+              to: stu.email,
+              type: 'STUDENT_RESET',
+              subject: `【學生幹部票選系統】重設密碼連結通知`,
+              body: `同學您好（${stu.displayName}）：\n\n由於您的帳號連續輸入密碼錯誤達 3 次，請點擊下方按鈕重設您的密碼後重新登入系統。`,
+              resetToken: token,
+              studentId,
+              classId
+            });
+
+            UI.openModal(
+              '密碼錯誤達 3 次',
+              `<div class="text-center py-3 space-y-3">
+                <div class="w-14 h-14 mx-auto rounded-full bg-rose-100 text-rose-600 flex items-center justify-center text-2xl">
+                  <i class="fa-solid fa-lock"></i>
+                </div>
+                <p class="font-bold text-slate-900">系統已註記此次異常並通知老師</p>
+                <p class="text-slate-600 text-sm">我們已發送「重設密碼連結」至您的信箱：<strong class="text-indigo-700">${Utils.escapeHtml(stu.email)}</strong>。</p>
+                <p class="text-xs text-amber-700 bg-amber-50 p-2.5 rounded-xl border border-amber-200">
+                  <i class="fa-solid fa-lightbulb mr-1"></i>提示：在本地模擬模式下，請點擊右上角「模擬信箱」即可打開重設密碼信件！
+                </p>
+              </div>`
+            );
+          } else {
+            await DataStore.saveClass(cls);
+            UI.toast(`密碼錯誤（累計錯誤 ${stu.failCount} / 3 次）`, 'error');
+          }
+          this.render();
+        }
+      },
+
+      async handleResetPasswordSubmit(e) {
+        e.preventDefault();
+        const pwd = document.getElementById('reset-pwd')?.value || '';
+        const pwd2 = document.getElementById('reset-pwd2')?.value || '';
+        if (pwd.length < 4) return UI.toast('新密碼長度至少需 4 碼', 'warning');
+        if (pwd !== pwd2) return UI.toast('兩次輸入的新密碼不一致', 'error');
+
+        const { classId, studentId, token } = this.state.resetTarget;
+        const cls = DataStore.getClass(classId);
+        const stu = cls?.students?.[studentId];
+        if (!stu || stu.resetToken !== token) {
+          return UI.toast('重設憑證失效', 'error');
+        }
+
+        stu.passwordHash = Utils.sha256(pwd);
+        stu.resetToken = null;
+        stu.failCount = 0;
+        // 保持 isLocked 為 true 直到成功用新密碼登入，或重設完引導登入後消除註記
+        await DataStore.saveClass(cls);
+
+        window.location.hash = '';
+        this.state.resetTarget = null;
+        this.state.pendingStudent = { classId, studentId };
+        this.state.studentAuthStep = 'INPUT_PASSWORD';
+        this.state.view = 'STUDENT_LOGIN';
+        UI.toast('密碼重設完成！請使用新密碼登入以解除異常註記', 'success');
+        this.render();
+      },
+
+      completeStudentLogin(classId, studentId, msg) {
+        const cls = DataStore.getClass(classId);
+        const stu = cls.students[studentId];
+        this.state.session = { role: 'STUDENT', classId, studentId };
+        this.state.view = 'STUDENT_MAIN';
+        this.state.selectedCandidates = [];
+        this.initPrefDraft(cls, stu);
+        this.initEndgameDraft(cls);
+        DataStore.subscribeClass(classId, () => this.render());
+        UI.toast(msg, 'success');
+        this.render();
+      },
+
+      /*******************************************************************
+       * 管理者後台：CSV 範例下載、上傳解析與去識別化、設定更新
+       *******************************************************************/
+      downloadStudentSampleCSV() {
+        const csv = `座號,學號,姓名\n1,114001,王小明\n2,114002,李華\n3,114003,張雅婷\n4,114004,歐陽建國`;
+        Utils.downloadCSV('學生名單範例檔.csv', csv);
+        UI.toast('已下載學生名單 CSV 範例檔', 'success');
+      },
+
+      downloadCadreSampleCSV(withCandidates) {
+        const csv = withCandidates
+          ? `職位,職位缺額,候選人名單\n班長,1,王小明;張雅婷\n副班長,1,李華;歐陽建國\n學藝,2,王小明;李華;張雅婷`
+          : `職位,職位缺額,候選人名單\n班長,1,\n副班長,1,\n學藝,1,\n風紀,1,\n衛生,2,\n總務,1,`;
+        Utils.downloadCSV(withCandidates ? '幹部職位範例(含候選人).csv' : '幹部職位範例(學生填志願).csv', csv);
+        UI.toast('已下載幹部職位 CSV 範例檔', 'success');
+      },
+
+      async handleStudentCSVUpload(file) {
+        if (!file) return;
+        const text = await file.text();
+        const rows = Utils.parseDelimitedText(text, 3);
+        if (rows.length < 2) return UI.toast('CSV 內容為空或格式不正確', 'error');
+
+        const cls = DataStore.getClass(this.state.session.classId);
+        let importedCount = 0;
+
+        // 跳過標題列（若第一列含「學號」或「姓名」）
+        const startIdx = (rows[0].join('').includes('學號') || rows[0].join('').includes('姓名')) ? 1 : 0;
+
+        for (let i = startIdx; i < rows.length; i++) {
+          const [seat, studentId, rawName] = rows[i];
+          if (!studentId || !rawName) continue;
+          const sid = studentId.trim();
+          const displayName = Utils.anonymizeStudentName(seat, rawName);
+
+          // 保留既有的密碼與登入紀錄（若重複上傳更新）
+          const existing = cls.students[sid] || {};
+          cls.students[sid] = {
+            studentId: sid,
+            seat: String(seat || '').trim().padStart(2, '0'),
+            displayName, // 嚴格去識別化後的新姓名，不保存公開真實姓名
+            email: existing.email || '',
+            passwordHash: existing.passwordHash || '',
+            hasLoggedIn: existing.hasLoggedIn || false,
+            failCount: existing.failCount || 0,
+            isLocked: existing.isLocked || false,
+            resetToken: existing.resetToken || null,
+            preferences: existing.preferences || [],
+            prefSubmittedAt: existing.prefSubmittedAt || null,
+            lastLoginAt: existing.lastLoginAt || null
+          };
+          importedCount++;
+        }
+
+        await DataStore.saveClass(cls);
+        UI.toast(`成功匯入 ${importedCount} 位學生，並已自動完成「兩位數座號＋去識別化」處理！`, 'success');
+        this.render();
+      },
+
+      async handleCadreCSVUpload(file) {
+        if (!file) return;
+        const text = await file.text();
+        const rows = Utils.parseDelimitedText(text, 3);
+        if (rows.length < 2) return UI.toast('幹部 CSV 內容為空或格式不正確', 'error');
+
+        const cls = DataStore.getClass(this.state.session.classId);
+        const startIdx = (rows[0].join('').includes('職位') || rows[0].join('').includes('缺額')) ? 1 : 0;
+
+        const parsedRoles = [];
+        let hasAnyTeacherCandidates = false;
+
+        for (let i = startIdx; i < rows.length; i++) {
+          const [roleName, vacStr, candStr] = rows[i];
+          if (!roleName) continue;
+          const vacancies = Math.max(1, parseInt(vacStr, 10) || 1);
+          const rawCands = Utils.splitCandidateList(candStr || '');
+          if (rawCands.length > 0) hasAnyTeacherCandidates = true;
+
+          // 將老師輸入的候選人姓名比對學生名單去識別化（或直接去識別化）
+          const normalizedCands = rawCands.map(name => {
+            // 若老師輸入座號或原姓名無法對照，直接做基本遮罩；若已符合 displayName 保留
+            const byId = cls.students[name];
+            if (byId) return byId.displayName;
+            return Utils.maskNameOnly(name);
+          });
+
+          parsedRoles.push({
+            id: 'ROLE_' + (i + 1) + '_' + Math.random().toString(36).slice(2, 6),
+            name: roleName.trim(),
+            vacancies,
+            teacherCandidates: normalizedCands,
+            maxPrefDepth: 2,
+            elected: []
+          });
+        }
+
+        if (parsedRoles.length === 0) return UI.toast('未讀取到任何有效幹部職位', 'error');
+
+        cls.roles = parsedRoles;
+        cls.currentRound = null;
+        cls.endgame = null;
+
+        // 清除舊志願（因職位 ID 已更新）
+        Object.values(cls.students).forEach(s => {
+          s.preferences = [];
+          s.prefSubmittedAt = null;
+        });
+
+        if (hasAnyTeacherCandidates) {
+          cls.mode = 'TEACHER_LIST';
+          const allSufficient = cls.roles.every(r => r.teacherCandidates.length >= r.vacancies);
+          // 即使足夠也先進入 PREPARING 讓老師確認按下「開放名單」，或者若有不足強制補齊
+          cls.phase = 'PREPARING';
+          await DataStore.saveClass(cls);
+          if (!allSufficient) {
+            UI.toast('偵測到部分職位候選人數量不足缺額，請於下方補齊後再開放票選！', 'warning');
+          } else {
+            UI.toast('已匯入老師指定候選人名單，確認無誤後請按「確認並開放票選」', 'success');
+          }
+        } else {
+          cls.mode = 'STUDENT_PREF';
+          cls.phase = 'PREF_OPEN';
+          await DataStore.saveClass(cls);
+          UI.toast('偵測到無候選人名單，系統已自動開啟「學生志願排序」模式！', 'success');
+        }
+        this.render();
+      },
+
+      async handleSaveTeacherCandidates(openImmediately = false) {
+        const cls = DataStore.getClass(this.state.session.classId);
+        let insufficientRoles = [];
+
+        cls.roles.forEach(role => {
+          const inputEl = document.getElementById(`cand-input-${role.id}`);
+          if (inputEl) {
+            const list = Utils.splitCandidateList(inputEl.value).map(c => {
+              const byId = cls.students[c];
+              return byId ? byId.displayName : Utils.maskNameOnly(c);
+            });
+            role.teacherCandidates = list;
+          }
+          if (role.teacherCandidates.length < role.vacancies) {
+            insufficientRoles.push(role.name);
+          }
+        });
+
+        await DataStore.saveClass(cls);
+
+        if (openImmediately) {
+          if (insufficientRoles.length > 0) {
+            return UI.toast(`以下職位候選人數量仍不足缺額：${insufficientRoles.join('、')}`, 'error');
+          }
+          await ElectionEngine.startElection(cls);
+          this.state.adminTab = 'LIVE';
+          UI.toast('名單確認完成，已正式開放學生幹部票選！', 'success');
+        } else {
+          UI.toast('已暫存候選人名單修改', 'success');
+        }
+        this.render();
+      },
+
+      async updateTimeSettings() {
+        const vSec = Math.max(5, parseInt(document.getElementById('setting-vote-sec')?.value, 10) || 30);
+        const rSec = Math.max(3, parseInt(document.getElementById('setting-reveal-sec')?.value, 10) || 5);
+        const cls = DataStore.getClass(this.state.session.classId);
+        cls.settings.voteSeconds = vSec;
+        cls.settings.revealSeconds = rSec;
+        await DataStore.saveClass(cls);
+        UI.toast(`時間設定已更新：票選 ${vSec} 秒 / 開票顯示 ${rSec} 秒`, 'success');
+      },
+
+      async updateRolePrefDepth(roleId, depth) {
+        const cls = DataStore.getClass(this.state.session.classId);
+        const role = cls.roles.find(r => r.id === roleId);
+        if (role) {
+          role.maxPrefDepth = Math.max(1, parseInt(depth, 10) || 1);
+          await DataStore.saveClass(cls);
+          this.render();
+        }
+      },
+
+      async confirmPreviewAndStartVoting() {
+        const cls = DataStore.getClass(this.state.session.classId);
+        const active = ElectionEngine.getActiveStudents(cls);
+        if (active.length === 0) {
+          return UI.toast('目前尚無任何學生登入，無法開啟投票！', 'error');
+        }
+        await ElectionEngine.startElection(cls);
+        this.state.adminTab = 'LIVE';
+        UI.toast('已鎖定學生志願並正式開啟分輪票選！', 'success');
+        this.render();
+      },
+
+      async adminEarlyCloseRound() {
+        const cls = DataStore.getClass(this.state.session.classId);
+        if (cls.phase === 'VOTING_ROUND' && cls.currentRound?.status === 'VOTING') {
+          await ElectionEngine.tallyCurrentRound(cls);
+          UI.toast('已提前結束本輪投票並進行計票', 'info');
+          this.render();
+        } else if (cls.phase === 'ENDGAME_VOTE' && cls.endgame?.status === 'VOTING') {
+          await ElectionEngine.tallyEndgame(cls);
+          UI.toast('已提前結束終局配對投票並進行計票', 'info');
+          this.render();
+        }
+      },
+
+      toggleTieCandidate(studentId) {
+        const cls = DataStore.getClass(this.state.session.classId);
+        const needed = cls.currentRound?.tieSlotsNeeded || 1;
+        const idx = this.state.tieSelection.indexOf(studentId);
+        if (idx !== -1) {
+          this.state.tieSelection.splice(idx, 1);
+        } else {
+          if (this.state.tieSelection.length >= needed) {
+            if (needed === 1) this.state.tieSelection = [studentId];
+            else return UI.toast(`最多僅需指定 ${needed} 位當選人`, 'warning');
+          } else {
+            this.state.tieSelection.push(studentId);
+          }
+        }
+        this.render();
+      },
+
+      async submitRoundTieBreak() {
+        const cls = DataStore.getClass(this.state.session.classId);
+        const needed = cls.currentRound?.tieSlotsNeeded || 1;
+        if (this.state.tieSelection.length !== needed) {
+          return UI.toast(`請選擇正好 ${needed} 位當選人`, 'warning');
+        }
+        const chosen = [...this.state.tieSelection];
+        this.state.tieSelection = [];
+        await ElectionEngine.resolveRoundTie(cls, chosen);
+        UI.toast('已完成同票指定！將顯示開票結果並自動進入下一輪', 'success');
+        this.render();
+      },
+
+      async submitEndgameTieBreak(roleId, studentId) {
+        const cls = DataStore.getClass(this.state.session.classId);
+        await ElectionEngine.tallyEndgame(cls, { roleId, studentId });
+        UI.toast('已指定此組配對結果', 'success');
+        this.render();
+      },
+
+      exportFinalResultsCSV() {
+        const cls = DataStore.getClass(this.state.session.classId);
+        let csv = '職位,職位缺額,當選學生(去識別化),當選方式,票數\n';
+        cls.roles.forEach(r => {
+          if (!r.elected || r.elected.length === 0) {
+            csv += `${r.name},${r.vacancies},從缺,-,0\n`;
+          } else {
+            r.elected.forEach(e => {
+              csv += `${r.name},${r.vacancies},${e.displayName},${e.method},${e.votes ?? '-'}\n`;
+            });
+          }
+        });
+        Utils.downloadCSV(`${cls.className}_幹部當選總名單.csv`, csv);
+        UI.toast('已匯出幹部當選總名單 CSV', 'success');
+      },
+
+      async unlockStudentManually(studentId) {
+        const cls = DataStore.getClass(this.state.session.classId);
+        const stu = cls.students[studentId];
+        if (!stu) return;
+        stu.failCount = 0;
+        stu.isLocked = false;
+        stu.resetToken = null;
+        await DataStore.saveClass(cls);
+        UI.toast(`已手動解除 ${stu.displayName} 的異常註記`, 'success');
+        this.render();
+      },
+
+      /*******************************************************************
+       * 學生端：志願拖拉交換排序 (同時支援桌面拖拉與手機點擊交換)
+       *******************************************************************/
+      initPrefDraft(cls, stu) {
+        const n = cls.roles.length;
+        const arr = new Array(n).fill(null);
+        (stu.preferences || []).forEach((rid, idx) => {
+          if (idx < n && cls.roles.some(r => r.id === rid)) arr[idx] = rid;
+        });
+        this.state.prefDraft = arr;
+        this.state.selectedPoolItem = null;
+        this.state.selectedSlotIndex = null;
+      },
+
+      // 拖拉開始
+      onPrefDragStart(e, sourceType, value) {
+        e.dataTransfer.setData('text/plain', JSON.stringify({ sourceType, value }));
+        e.currentTarget.classList.add('dragging');
+      },
+      onDragEnd(e) {
+        e.currentTarget.classList.remove('dragging');
+      },
+      onDragOver(e) {
+        e.preventDefault();
+        e.currentTarget.classList.add('drag-over');
+      },
+      onDragLeave(e) {
+        e.currentTarget.classList.remove('drag-over');
+      },
+
+      // 放下到下方編號方框（自動執行交換邏輯）
+      onPrefDropToSlot(e, targetSlotIdx) {
+        e.preventDefault();
+        e.currentTarget.classList.remove('drag-over');
+        try {
+          const data = JSON.parse(e.dataTransfer.getData('text/plain'));
+          this.applyPrefMove(data.sourceType, data.value, 'slot', targetSlotIdx);
+        } catch {}
+      },
+
+      // 放回上方職位池
+      onPrefDropToPool(e) {
+        e.preventDefault();
+        e.currentTarget.classList.remove('drag-over');
+        try {
+          const data = JSON.parse(e.dataTransfer.getData('text/plain'));
+          if (data.sourceType === 'slot') {
+            this.state.prefDraft[data.value] = null;
+            this.render();
+          }
+        } catch {}
+      },
+
+      // 核心交換演算法（上方拖進已有方塊的框 -> 舊的回上方；框A拖進框B -> 兩者互換）
+      applyPrefMove(sourceType, sourceVal, targetType, targetSlotIdx) {
+        const draft = this.state.prefDraft;
+        if (sourceType === 'pool' && targetType === 'slot') {
+          const roleId = sourceVal;
+          // 移除舊位置（防重複）
+          const prevIdx = draft.indexOf(roleId);
+          if (prevIdx !== -1) draft[prevIdx] = null;
+          // 放入新框（若原框已有舊職務，舊職務自動退回上方待選區）
+          draft[targetSlotIdx] = roleId;
+        } else if (sourceType === 'slot' && targetType === 'slot') {
+          const fromIdx = Number(sourceVal);
+          if (fromIdx === targetSlotIdx) return;
+          const temp = draft[targetSlotIdx];
+          draft[targetSlotIdx] = draft[fromIdx];
+          draft[fromIdx] = temp;
+        }
+        this.state.selectedPoolItem = null;
+        this.state.selectedSlotIndex = null;
+        this.render();
+      },
+
+      // 手機/平板點擊模式支援
+      onPrefTapPool(roleId) {
+        if (this.state.selectedSlotIndex !== null) {
+          this.applyPrefMove('pool', roleId, 'slot', this.state.selectedSlotIndex);
+        } else {
+          this.state.selectedPoolItem = (this.state.selectedPoolItem === roleId) ? null : roleId;
+          this.render();
+        }
+      },
+
+      onPrefTapSlot(slotIdx) {
+        if (this.state.selectedPoolItem !== null) {
+          this.applyPrefMove('pool', this.state.selectedPoolItem, 'slot', slotIdx);
+        } else if (this.state.selectedSlotIndex !== null) {
+          if (this.state.selectedSlotIndex === slotIdx) {
+            this.state.selectedSlotIndex = null;
+            this.render();
+          } else {
+            this.applyPrefMove('slot', this.state.selectedSlotIndex, 'slot', slotIdx);
+          }
+        } else if (this.state.prefDraft[slotIdx] !== null) {
+          this.state.selectedSlotIndex = slotIdx;
+          this.render();
+        }
+      },
+
+      removePrefFromSlot(slotIdx, e) {
+        if (e) e.stopPropagation();
+        this.state.prefDraft[slotIdx] = null;
+        this.state.selectedSlotIndex = null;
+        this.render();
+      },
+
+      async submitStudentPreferences() {
+        const { classId, studentId } = this.state.session;
+        const cls = DataStore.getClass(classId);
+        if (cls.phase !== 'PREF_OPEN') {
+          return UI.toast('老師已鎖定志願修改，無法送出', 'error');
+        }
+        // 依順序收集已填入的志願（跳過空格，保留順序）
+        const orderedPrefs = this.state.prefDraft.filter(Boolean);
+        const stu = cls.students[studentId];
+        stu.preferences = orderedPrefs;
+        stu.prefSubmittedAt = Date.now();
+        await DataStore.saveClass(cls);
+        UI.toast(`志願排序已送出！（共填寫 ${orderedPrefs.length} 個志願，老師開啟投票前仍可修改）`, 'success');
+        this.render();
+      },
+
+      /*******************************************************************
+       * 學生端：單輪票選操作
+       *******************************************************************/
+      toggleVoteCandidate(studentId) {
+        const cls = DataStore.getClass(this.state.session.classId);
+        const round = cls.currentRound;
+        if (!round || round.status !== 'VOTING') return;
+        const maxSelect = round.remainingVacancies;
+
+        const idx = this.state.selectedCandidates.indexOf(studentId);
+        if (idx !== -1) {
+          this.state.selectedCandidates.splice(idx, 1);
+        } else {
+          if (this.state.selectedCandidates.length >= maxSelect) {
+            if (maxSelect === 1) {
+              this.state.selectedCandidates = [studentId];
+            } else {
+              return UI.toast(`本職位剩餘缺額為 ${maxSelect} 名，最多僅能勾選 ${maxSelect} 位候選人`, 'warning');
+            }
+          } else {
+            this.state.selectedCandidates.push(studentId);
+          }
+        }
+        this.render();
+      },
+
+      async submitRoundVote() {
+        const { classId, studentId } = this.state.session;
+        const cls = DataStore.getClass(classId);
+        const round = cls.currentRound;
+        if (!round || round.status !== 'VOTING') return UI.toast('本輪投票已結束', 'warning');
+        if (this.state.selectedCandidates.length === 0) {
+          return UI.toast('請至少選擇 1 位候選人再按下「票選完成」', 'warning');
+        }
+        if (round.votes[studentId]) {
+          return UI.toast('您已完成本輪投票，請勿重複送出', 'info');
+        }
+
+        round.votes[studentId] = [...this.state.selectedCandidates];
+        await DataStore.saveClass(cls);
+        this.state.selectedCandidates = [];
+        UI.toast('票選完成！等待本輪計票開票', 'success');
+        this.render();
+      },
+
+      /*******************************************************************
+       * 學生端：終局全員拖拉配對票選
+       *******************************************************************/
+      initEndgameDraft(cls) {
+        const draft = {};
+        if (cls.endgame && cls.endgame.remainingRoles) {
+          cls.endgame.remainingRoles.forEach(r => {
+            draft[r.roleId] = new Array(r.remainingVacancies).fill(null);
+          });
+        }
+        this.state.endgameDraft = draft;
+        this.state.selectedEndgameStudent = null;
+      },
+
+      ensureEndgameDraft(cls) {
+        if (!cls.endgame) return;
+        const needInit = cls.endgame.remainingRoles.some(r => !this.state.endgameDraft[r.roleId]);
+        if (needInit) this.initEndgameDraft(cls);
+      },
+
+      onEndgameDragStart(e, sourceType, studentId, fromRoleId = null, fromIdx = null) {
+        e.dataTransfer.setData('text/plain', JSON.stringify({ sourceType, studentId, fromRoleId, fromIdx }));
+        e.currentTarget.classList.add('dragging');
+      },
+
+      onEndgameDropToSlot(e, targetRoleId, targetIdx) {
+        e.preventDefault();
+        e.currentTarget.classList.remove('drag-over');
+        try {
+          const data = JSON.parse(e.dataTransfer.getData('text/plain'));
+          this.applyEndgameMove(data, targetRoleId, targetIdx);
+        } catch {}
+      },
+
+      applyEndgameMove(data, targetRoleId, targetIdx) {
+        const draft = this.state.endgameDraft;
+        const targetExisting = draft[targetRoleId][targetIdx];
+
+        if (data.sourceType === 'pool') {
+          // 清除該生在別的框的位置
+          Object.keys(draft).forEach(rid => {
+            const idx = draft[rid].indexOf(data.studentId);
+            if (idx !== -1) draft[rid][idx] = null;
+          });
+          draft[targetRoleId][targetIdx] = data.studentId;
+        } else if (data.sourceType === 'slot') {
+          if (data.fromRoleId === targetRoleId && data.fromIdx === targetIdx) return;
+          draft[targetRoleId][targetIdx] = data.studentId;
+          draft[data.fromRoleId][data.fromIdx] = targetExisting; // 交換
+        }
+        this.state.selectedEndgameStudent = null;
+        this.render();
+      },
+
+      onEndgameTapPool(studentId) {
+        this.state.selectedEndgameStudent = (this.state.selectedEndgameStudent === studentId) ? null : studentId;
+        this.render();
+      },
+
+      onEndgameTapSlot(roleId, idx) {
+        if (this.state.selectedEndgameStudent) {
+          this.applyEndgameMove({ sourceType: 'pool', studentId: this.state.selectedEndgameStudent }, roleId, idx);
+        } else if (this.state.endgameDraft[roleId][idx]) {
+          // 點擊已放入的框將其退回待選區
+          this.state.endgameDraft[roleId][idx] = null;
+          this.render();
+        }
+      },
+
+      async submitEndgameVote() {
+        const { classId, studentId } = this.state.session;
+        const cls = DataStore.getClass(classId);
+        const eg = cls.endgame;
+        if (!eg || eg.status !== 'VOTING') return UI.toast('終局投票已結束', 'warning');
+
+        const ballot = {};
+        let totalPlaced = 0;
+        Object.entries(this.state.endgameDraft).forEach(([rid, arr]) => {
+          const filled = arr.filter(Boolean);
+          ballot[rid] = filled;
+          totalPlaced += filled.length;
+        });
+
+        if (totalPlaced === 0) {
+          return UI.toast('請至少拖拉 1 位候選人到職務框中再送出', 'warning');
+        }
+
+        eg.ballots[studentId] = ballot;
+        await DataStore.saveClass(cls);
+        UI.toast('終局配對選票已送出！等待開票結果', 'success');
+        this.render();
+      }
+    };
+
+    /*************************************************************************
+     * 8. 各頁面視圖渲染器 (HTML Templates)
+     *************************************************************************/
+    const Views = {
+      /**
+       * 首頁：學生幹部票選系統（並列：學生入口 & 管理者入口）
+       */
+      renderHome() {
+        return `
+          <div class="max-w-4xl mx-auto py-8 sm:py-14 animate-fade-in">
+            <div class="text-center mb-12">
+              <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-indigo-50 text-indigo-700 text-xs sm:text-sm font-semibold border border-indigo-100 mb-4">
+                <i class="fa-solid fa-sparkles"></i> 雙班級獨立運作・去識別化隱私保護・即時限時分輪開票
+              </div>
+              <h2 class="text-3xl sm:text-5xl font-black text-slate-900 tracking-tight mb-4">
+                學生幹部票選系統
+              </h2>
+              <p class="text-slate-600 text-base sm:text-lg max-w-2xl mx-auto">
+                請選擇您的身分入口。學生請使用學號驗證登入；導師請點擊管理者入口使用授權 Google 帳號進入後台。
+              </p>
+            </div>
+
+            <!-- 兩個並列的入口按鈕 -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
+              <!-- 學生入口 -->
+              <button onclick="App.state.view='STUDENT_LOGIN'; App.state.studentAuthStep='INPUT_ID'; App.render();"
+                class="group text-left p-8 rounded-3xl bg-white border-2 border-slate-200 hover:border-indigo-500 shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col justify-between min-h-[240px]">
+                <div>
+                  <div class="w-16 h-16 rounded-2xl bg-indigo-100 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center text-3xl mb-6 transition-colors">
+                    <i class="fa-solid fa-user-graduate"></i>
+                  </div>
+                  <h3 class="text-2xl font-bold text-slate-900 mb-2">學生入口</h3>
+                  <p class="text-slate-500 text-sm leading-relaxed">
+                    輸入學號驗證身分，首次登入設定密碼與信箱後，即可填寫幹部志願排序或參與即時幹部票選。
+                  </p>
+                </div>
+                <div class="mt-6 flex items-center text-indigo-600 font-bold text-sm group-hover:translate-x-1 transition-transform">
+                  進入學生系統 <i class="fa-solid fa-arrow-right ml-2"></i>
+                </div>
+              </button>
+
+              <!-- 管理者入口 -->
+              <button onclick="App.state.view='ADMIN_LOGIN'; App.render();"
+                class="group text-left p-8 rounded-3xl bg-white border-2 border-slate-200 hover:border-emerald-500 shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col justify-between min-h-[240px]">
+                <div>
+                  <div class="w-16 h-16 rounded-2xl bg-emerald-100 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center text-3xl mb-6 transition-colors">
+                    <i class="fa-solid fa-user-shield"></i>
+                  </div>
+                  <h3 class="text-2xl font-bold text-slate-900 mb-2">管理者入口</h3>
+                  <p class="text-slate-500 text-sm leading-relaxed">
+                    僅限授權導師使用 Google 帳號登入。匯入去識別化學生名單與幹部職位、預覽志願配對並控管即時開票。
+                  </p>
+                </div>
+                <div class="mt-6 flex items-center text-emerald-600 font-bold text-sm group-hover:translate-x-1 transition-transform">
+                  使用 Google 帳號登入 <i class="fa-solid fa-arrow-right ml-2"></i>
+                </div>
+              </button>
+            </div>
+
+            <!-- 快速體驗提示卡 -->
+            <div class="mt-10 p-5 rounded-2xl bg-slate-100/80 border border-slate-200 text-xs sm:text-sm text-slate-600 flex flex-col sm:flex-row items-start sm:items-center gap-3">
+              <i class="fa-solid fa-circle-info text-indigo-500 text-lg mt-0.5 sm:mt-0"></i>
+              <div>
+                <strong class="text-slate-800">快速體驗建議：</strong>
+                點擊下方深色工具列的「<strong>載入範例班級(12生/6職)</strong>」，即可立刻用「管理者入口」或「學生入口（範例學號：<code class="bg-white px-1.5 py-0.5 rounded border">114001</code>）」完整測試志願拖拉、配對預覽與分輪開票！
+              </div>
+            </div>
+          </div>
+        `;
+      },
+
+      /**
+       * 管理者 Google 登入頁面
+       */
+      renderAdminLogin() {
+        const teachers = Object.entries(SYSTEM_CONFIG.AUTHORIZED_TEACHERS);
+        return `
+          <div class="max-w-md mx-auto py-10 animate-fade-in">
+            <button onclick="App.goHome()" class="mb-6 inline-flex items-center text-sm text-slate-500 hover:text-slate-800 font-medium">
+              <i class="fa-solid fa-arrow-left mr-2"></i> 返回首頁
+            </button>
+            <div class="bg-white rounded-3xl shadow-lg border border-slate-200 p-8 text-center">
+              <div class="w-16 h-16 mx-auto rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-3xl mb-5">
+                <i class="fa-brands fa-google"></i>
+              </div>
+              <h2 class="text-2xl font-bold text-slate-900 mb-2">管理者 Google 驗證</h2>
+              <p class="text-sm text-slate-500 mb-6">
+                系統綁定兩位授權老師的 Email 信箱，登入後將自動進入您專屬的獨立班級後台。
+              </p>
+
+              ${DataStore.useFirebase ? `
+                <button onclick="App.loginAsAdmin()" class="w-full py-3.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold flex items-center justify-center gap-3 shadow-md transition">
+                  <i class="fa-brands fa-google text-lg"></i> 使用 Google 帳號登入
+                </button>
+              ` : `
+                <div class="space-y-3 text-left">
+                  <div class="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3 mb-2">
+                    <i class="fa-solid fa-flask mr-1"></i>目前為本地模擬模式，請點選下方帳號模擬 Google 登入驗證：
+                  </div>
+                  ${teachers.map(([email, info]) => `
+                    <button onclick="App.loginAsAdmin('${email}')"
+                      class="w-full p-3.5 rounded-xl border-2 border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 flex items-center gap-3 transition">
+                      <div class="w-10 h-10 rounded-full bg-emerald-600 text-white font-bold flex items-center justify-center shrink-0">
+                        ${info.name[0]}
+                      </div>
+                      <div class="min-w-0 flex-1">
+                        <div class="font-bold text-slate-900 text-sm">${Utils.escapeHtml(info.className)}</div>
+                        <div class="text-xs text-slate-500 truncate">${Utils.escapeHtml(email)}</div>
+                      </div>
+                      <i class="fa-solid fa-chevron-right text-slate-400"></i>
+                    </button>
+                  `).join('')}
+
+                  <button onclick="App.loginAsAdmin('unauthorized_user@gmail.com')"
+                    class="w-full p-3 rounded-xl border border-dashed border-rose-300 hover:bg-rose-50 text-rose-600 text-xs font-semibold flex items-center justify-center gap-2 transition mt-2">
+                    <i class="fa-solid fa-ban"></i> 測試未授權信箱（驗證阻擋機制）
+                  </button>
+                </div>
+              `}
+            </div>
+          </div>
+        `;
+      },
+
+      /**
+       * 學生登入頁面（學號驗證 -> 首次設密碼&Email / 密碼驗證）
+       */
+      renderStudentLogin() {
+        const step = App.state.studentAuthStep;
+        let innerHtml = '';
+
+        if (step === 'INPUT_ID') {
+          innerHtml = `
+            <h2 class="text-2xl font-bold text-slate-900 mb-2">學生身分驗證</h2>
+            <p class="text-sm text-slate-500 mb-6">請輸入您的學號，系統將自動導向您的班級。</p>
+            <form onsubmit="App.handleStudentIdSubmit(event)" class="space-y-4 text-left">
+              <div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1.5">學號</label>
+                <input id="input-student-id" type="text" required autofocus placeholder="例如：114001"
+                  class="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none text-base" />
+              </div>
+              <button type="submit" class="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-md transition">
+                下一步 <i class="fa-solid fa-arrow-right ml-1.5"></i>
+              </button>
+            </form>
+          `;
+        } else if (step === 'FIRST_SETUP') {
+          const { classId, studentId } = App.state.pendingStudent;
+          const stu = DataStore.getClass(classId).students[studentId];
+          innerHtml = `
+            <div class="inline-block px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold mb-3">
+              首次登入帳號啟用
+            </div>
+            <h2 class="text-2xl font-bold text-slate-900 mb-1">歡迎，${Utils.escapeHtml(stu.displayName)}</h2>
+            <p class="text-sm text-slate-500 mb-6">學號 ${Utils.escapeHtml(studentId)} 為初次登入，請先設定個人密碼與 Email（密碼將加密儲存）。</p>
+            <form onsubmit="App.handleStudentFirstSetup(event)" class="space-y-4 text-left">
+              <div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1">設定登入密碼（至少 4 碼）</label>
+                <input id="setup-pwd" type="password" required minlength="4" placeholder="請輸入密碼"
+                  class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none" />
+              </div>
+              <div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1">再次確認密碼</label>
+                <input id="setup-pwd2" type="password" required minlength="4" placeholder="請再次輸入密碼"
+                  class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none" />
+              </div>
+              <div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1">聯絡 Email（忘記密碼時接收重設連結）</label>
+                <input id="setup-email" type="email" required placeholder="student@example.com"
+                  class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none" />
+              </div>
+              <button type="submit" class="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-md transition">
+                完成設定並進入系統
+              </button>
+            </form>
+          `;
+        } else if (step === 'INPUT_PASSWORD') {
+          const { classId, studentId } = App.state.pendingStudent;
+          const stu = DataStore.getClass(classId).students[studentId];
+          innerHtml = `
+            <h2 class="text-2xl font-bold text-slate-900 mb-1">請輸入密碼</h2>
+            <p class="text-sm text-slate-500 mb-5">
+              身分：<strong class="text-indigo-700">${Utils.escapeHtml(stu.displayName)}</strong>（學號：${Utils.escapeHtml(studentId)}）
+            </p>
+            ${stu.isLocked ? `
+              <div class="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs text-left">
+                <i class="fa-solid fa-triangle-exclamation mr-1"></i>
+                您的帳號先前有連續輸入錯誤註記，已寄送重設連結至您的信箱；成功輸入正確密碼登入後將自動解除註記並通知老師。
+              </div>
+            ` : ''}
+            <form onsubmit="App.handleStudentPasswordVerify(event)" class="space-y-4 text-left">
+              <div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1">登入密碼</label>
+                <input id="verify-pwd" type="password" required autofocus placeholder="請輸入您的密碼"
+                  class="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none" />
+                ${stu.failCount > 0 ? `<p class="text-xs text-rose-600 mt-1">目前錯誤次數：${stu.failCount} / 3（達 3 次將即時通知老師）</p>` : ''}
+              </div>
+              <button type="submit" class="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-md transition">
+                驗證並登入
+              </button>
+              <button type="button" onclick="App.state.studentAuthStep='INPUT_ID'; App.render();"
+                class="w-full py-2 text-xs text-slate-500 hover:text-slate-700">
+                切換其他學號
+              </button>
+            </form>
+          `;
+        }
+
+        return `
+          <div class="max-w-md mx-auto py-10 animate-fade-in">
+            <button onclick="App.goHome()" class="mb-6 inline-flex items-center text-sm text-slate-500 hover:text-slate-800 font-medium">
+              <i class="fa-solid fa-arrow-left mr-2"></i> 返回首頁
+            </button>
+            <div class="bg-white rounded-3xl shadow-lg border border-slate-200 p-8 text-center">
+              <div class="w-16 h-16 mx-auto rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-3xl mb-5">
+                <i class="fa-solid fa-id-card"></i>
+              </div>
+              ${innerHtml}
+            </div>
+          </div>
+        `;
+      },
+
+      /**
+       * 學生重設密碼頁面
+       */
+      renderResetPassword() {
+        const { classId, studentId } = App.state.resetTarget;
+        const stu = DataStore.getClass(classId).students[studentId];
+        return `
+          <div class="max-w-md mx-auto py-10 animate-fade-in">
+            <div class="bg-white rounded-3xl shadow-lg border border-amber-200 p-8 text-center">
+              <div class="w-16 h-16 mx-auto rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center text-3xl mb-4">
+                <i class="fa-solid fa-key"></i>
+              </div>
+              <h2 class="text-2xl font-bold text-slate-900 mb-1">重設登入密碼</h2>
+              <p class="text-sm text-slate-500 mb-6">${Utils.escapeHtml(stu.displayName)}（學號：${Utils.escapeHtml(studentId)}）</p>
+              <form onsubmit="App.handleResetPasswordSubmit(event)" class="space-y-4 text-left">
+                <div>
+                  <label class="block text-sm font-semibold text-slate-700 mb-1">新密碼（至少 4 碼）</label>
+                  <input id="reset-pwd" type="password" required minlength="4" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-amber-500 outline-none" />
+                </div>
+                <div>
+                  <label class="block text-sm font-semibold text-slate-700 mb-1">確認新密碼</label>
+                  <input id="reset-pwd2" type="password" required minlength="4" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-amber-500 outline-none" />
+                </div>
+                <button type="submit" class="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shadow transition">
+                  確認重設密碼
+                </button>
+              </form>
+            </div>
+          </div>
+        `;
+      },
+
+      /*******************************************************************
+       * 管理者後台總畫面
+       *******************************************************************/
+      renderAdminDashboard() {
+        const cls = DataStore.getClass(App.state.session.classId);
+        const students = Object.values(cls.students);
+        const lockedStudents = students.filter(s => s.isLocked);
+        const tab = App.state.adminTab;
+
+        const phaseLabels = {
+          IDLE: { text: '尚未匯入名單', cls: 'bg-slate-100 text-slate-600' },
+          PREPARING: { text: '名單準備／補齊中', cls: 'bg-amber-100 text-amber-800' },
+          PREF_OPEN: { text: '學生填寫志願中', cls: 'bg-sky-100 text-sky-800' },
+          VOTING_ROUND: { text: '分輪票選進行中', cls: 'bg-indigo-100 text-indigo-800' },
+          ENDGAME_VOTE: { text: '終局配對票選中', cls: 'bg-purple-100 text-purple-800' },
+          FINISHED: { text: '票選已全數完成', cls: 'bg-emerald-100 text-emerald-800' }
+        };
+        const pInfo = phaseLabels[cls.phase] || phaseLabels.IDLE;
+
+        const tabs = [
+          { id: 'STUDENTS', icon: 'fa-users', label: '學生名單與監控' },
+          { id: 'CADRES', icon: 'fa-sitemap', label: '幹部與時間設定' },
+          { id: 'PREVIEW', icon: 'fa-magnifying-glass-chart', label: '志願配對預覽' },
+          { id: 'LIVE', icon: 'fa-tower-broadcast', label: '即時開票控制' },
+          { id: 'GUIDE', icon: 'fa-cloud', label: 'Firebase 串接指南' }
+        ];
+
+        return `
+          <div class="space-y-6 animate-fade-in">
+            <!-- 班級標頭與狀態 -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-2.5 flex-wrap">
+                  <h2 class="text-xl sm:text-2xl font-black text-slate-900">${Utils.escapeHtml(cls.className)}</h2>
+                  <span class="px-3 py-1 rounded-full text-xs font-bold ${pInfo.cls}">${pInfo.text}</span>
+                </div>
+                <p class="text-xs sm:text-sm text-slate-500 mt-1">
+                  管理信箱：${Utils.escapeHtml(cls.teacherEmail)} ｜ 班級人數：${students.length} 人 ｜ 已登入有效人數：${ElectionEngine.getActiveStudents(cls).length} 人
+                </p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                ${(cls.phase === 'VOTING_ROUND' && cls.currentRound?.status === 'TIE_BREAK') || (cls.phase === 'ENDGAME_VOTE' && cls.endgame?.status === 'TIE_BREAK') ? `
+                  <button onclick="App.state.adminTab='LIVE'; App.render();" class="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs sm:text-sm font-bold animate-pulse shadow">
+                    <i class="fa-solid fa-gavel mr-1.5"></i>出現同票！前往裁決
+                  </button>
+                ` : ''}
+                ${cls.phase === 'FINISHED' ? `
+                  <button onclick="App.exportFinalResultsCSV()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow transition">
+                    <i class="fa-solid fa-file-csv mr-1.5"></i>匯出當選總名單
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+
+            <!-- 即時異常警示橫幅（密碼錯誤達 3 次） -->
+            ${lockedStudents.length > 0 ? `
+              <div class="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="flex items-start gap-3">
+                  <i class="fa-solid fa-triangle-exclamation text-rose-600 text-xl mt-0.5"></i>
+                  <div>
+                    <div class="font-bold text-rose-900 text-sm">密碼登入異常即時警示（共 ${lockedStudents.length} 位）</div>
+                    <div class="text-xs text-rose-700 mt-0.5">
+                      ${lockedStudents.map(s => `<span class="inline-block mr-2 font-semibold">${Utils.escapeHtml(s.displayName)}（${Utils.escapeHtml(s.studentId)}）</span>`).join('')}
+                      已連續錯誤 3 次，系統已發送重設連結至學生信箱。
+                    </div>
+                  </div>
+                </div>
+                <button onclick="App.state.adminTab='STUDENTS'; App.render();" class="px-3 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold shrink-0">
+                  前往查看
+                </button>
+              </div>
+            ` : ''}
+
+            <!-- 分頁導覽 -->
+            <div class="flex overflow-x-auto gap-2 pb-1">
+              ${tabs.map(t => `
+                <button onclick="App.state.adminTab='${t.id}'; App.render();"
+                  class="px-4 py-2.5 rounded-xl text-sm font-bold whitespace-nowrap flex items-center gap-2 transition ${tab === t.id ? 'bg-indigo-600 text-white shadow-md' : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'}">
+                  <i class="fa-solid ${t.icon}"></i> ${t.label}
+                </button>
+              `).join('')}
+            </div>
+
+            <!-- 分頁內容 -->
+            <div>
+              ${tab === 'STUDENTS' ? this.renderAdminStudentsTab(cls) : ''}
+              ${tab === 'CADRES' ? this.renderAdminCadresTab(cls) : ''}
+              ${tab === 'PREVIEW' ? this.renderAdminPreviewTab(cls) : ''}
+              ${tab === 'LIVE' ? this.renderAdminLiveTab(cls) : ''}
+              ${tab === 'GUIDE' ? this.renderFirebaseGuideTab() : ''}
+            </div>
+          </div>
+        `;
+      },
+
+      renderAdminStudentsTab(cls) {
+        const students = Object.values(cls.students).sort((a, b) => Number(a.seat) - Number(b.seat));
+        const activeCount = students.filter(s => s.hasLoggedIn).length;
+        const prefDoneCount = students.filter(s => s.prefSubmittedAt).length;
+        const electedIds = ElectionEngine.getElectedStudentIds(cls);
+
+        return `
+          <div class="space-y-6">
+            <!-- 匯入卡片 -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <i class="fa-solid fa-file-import text-indigo-600"></i> 匯入學生名單（自動去識別化）
+                  </h3>
+                  <p class="text-xs sm:text-sm text-slate-500 mt-1">
+                    欄位格式：<code class="bg-slate-100 px-1.5 py-0.5 rounded">座號, 學號, 姓名</code>（支援逗號、Google Sheets Tab、空白分隔）。系統匯入時會立即轉換為「<strong>兩位數座號＋去識別化姓名</strong>」，如 <code class="bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded">05 王○明</code>。
+                  </p>
+                </div>
+                <div class="flex flex-wrap gap-2 shrink-0">
+                  <button onclick="App.downloadStudentSampleCSV()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold transition">
+                    <i class="fa-solid fa-download mr-1.5"></i>下載 CSV 範例檔
+                  </button>
+                  <label class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer shadow transition">
+                    <i class="fa-solid fa-upload mr-1.5"></i>上傳學生名單
+                    <input type="file" accept=".csv,.tsv,.txt" class="hidden" onchange="App.handleStudentCSVUpload(this.files[0]); this.value='';" />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- 即時統計數字 -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div class="bg-white p-4 rounded-2xl border border-slate-200">
+                <div class="text-xs text-slate-500">名單總人數</div>
+                <div class="text-2xl font-black text-slate-900 mt-1">${students.length}</div>
+              </div>
+              <div class="bg-white p-4 rounded-2xl border border-slate-200">
+                <div class="text-xs text-slate-500">已登入（有效母體）</div>
+                <div class="text-2xl font-black text-indigo-600 mt-1">${activeCount}</div>
+              </div>
+              <div class="bg-white p-4 rounded-2xl border border-slate-200">
+                <div class="text-xs text-slate-500">已完成志願排序</div>
+                <div class="text-2xl font-black text-sky-600 mt-1">${prefDoneCount}</div>
+              </div>
+              <div class="bg-white p-4 rounded-2xl border border-slate-200">
+                <div class="text-xs text-slate-500">已當選幹部人數</div>
+                <div class="text-2xl font-black text-emerald-600 mt-1">${electedIds.size}</div>
+              </div>
+            </div>
+
+            <!-- 學生即時監控表格 -->
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                <h3 class="font-bold text-slate-900">學生登入、志願與投票即時狀態總表</h3>
+                <span class="text-xs text-slate-400">未登入之學生不列入候選亦不計為廢票</span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                  <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                    <tr>
+                      <th class="px-4 py-3">去識別化姓名</th>
+                      <th class="px-4 py-3">學號</th>
+                      <th class="px-4 py-3">綁定信箱</th>
+                      <th class="px-4 py-3">登入狀態</th>
+                      <th class="px-4 py-3">志願／本輪投票狀態</th>
+                      <th class="px-4 py-3">當選職務</th>
+                      <th class="px-4 py-3 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${students.length === 0 ? `
+                      <tr><td colspan="7" class="px-6 py-12 text-center text-slate-400">尚未匯入學生名單，請點擊上方「上傳學生名單」或使用下方測試工具列載入範例。</td></tr>
+                    ` : students.map(s => {
+                      const electedRole = cls.roles.find(r => (r.elected || []).some(e => e.studentId === s.studentId));
+                      let voteStatusBadge = '<span class="text-slate-400 text-xs">-</span>';
+                      if (cls.phase === 'PREF_OPEN') {
+                        voteStatusBadge = s.prefSubmittedAt
+                          ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-sky-100 text-sky-800">✅ 已送出 (${s.preferences.length}志願)</span>`
+                          : (s.hasLoggedIn ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">填寫中</span>` : `<span class="text-xs text-slate-400">未登入</span>`);
+                      } else if (cls.phase === 'VOTING_ROUND' && cls.currentRound) {
+                        const voted = Boolean(cls.currentRound.votes?.[s.studentId]);
+                        voteStatusBadge = voted
+                          ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">✅ 本輪已投票</span>`
+                          : (s.hasLoggedIn ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">等待投票</span>` : `<span class="text-xs text-slate-400">未登入(不計)</span>`);
+                      } else if (cls.phase === 'ENDGAME_VOTE' && cls.endgame) {
+                        const voted = Boolean(cls.endgame.ballots?.[s.studentId]);
+                        voteStatusBadge = voted
+                          ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">✅ 終局已投票</span>`
+                          : (s.hasLoggedIn ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">等待投票</span>` : `<span class="text-xs text-slate-400">未登入</span>`);
+                      }
+
+                      return `
+                        <tr class="${s.isLocked ? 'bg-rose-50/70' : 'hover:bg-slate-50/70'}">
+                          <td class="px-4 py-3 font-bold text-slate-900 whitespace-nowrap">${Utils.escapeHtml(s.displayName)}</td>
+                          <td class="px-4 py-3 font-mono text-xs text-slate-600">${Utils.escapeHtml(s.studentId)}</td>
+                          <td class="px-4 py-3 text-xs text-slate-500">${Utils.escapeHtml(s.email || '未設定')}</td>
+                          <td class="px-4 py-3 whitespace-nowrap">
+                            ${s.isLocked
+                              ? `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-600 text-white"><i class="fa-solid fa-triangle-exclamation mr-1"></i>異常(錯${s.failCount}次)</span>`
+                              : s.hasLoggedIn
+                                ? `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">已登入</span>`
+                                : `<span class="px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-500">尚未登入</span>`
+                            }
+                          </td>
+                          <td class="px-4 py-3 whitespace-nowrap">${voteStatusBadge}</td>
+                          <td class="px-4 py-3 whitespace-nowrap">
+                            ${electedRole
+                              ? `<span class="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-100 text-indigo-800">${Utils.escapeHtml(electedRole.name)}</span>`
+                              : `<span class="text-xs text-slate-400">-</span>`}
+                          </td>
+                          <td class="px-4 py-3 text-right whitespace-nowrap">
+                            ${s.isLocked ? `
+                              <button onclick="App.unlockStudentManually('${Utils.escapeHtml(s.studentId)}')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium">
+                                解除註記
+                              </button>
+                            ` : ''}
+                          </td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        `;
+      },
+
+      renderAdminCadresTab(cls) {
+        return `
+          <div class="space-y-6">
+            <!-- 時間設定卡片 -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <h3 class="text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+                <i class="fa-regular fa-clock text-indigo-600"></i> 票選與開票倒數時間設定
+              </h3>
+              <div class="flex flex-wrap items-end gap-4">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">每輪票選時間（秒，預設 30）</label>
+                  <input id="setting-vote-sec" type="number" min="5" max="600" value="${cls.settings.voteSeconds}"
+                    class="w-40 px-3.5 py-2 rounded-xl border border-slate-300 focus:border-indigo-500 outline-none font-bold" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">開票結果顯示時間（秒，預設 5）</label>
+                  <input id="setting-reveal-sec" type="number" min="3" max="120" value="${cls.settings.revealSeconds}"
+                    class="w-40 px-3.5 py-2 rounded-xl border border-slate-300 focus:border-indigo-500 outline-none font-bold" />
+                </div>
+                <button onclick="App.updateTimeSettings()" class="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold transition">
+                  儲存時間設定
+                </button>
+              </div>
+            </div>
+
+            <!-- 匯入幹部 CSV 卡片 -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div>
+                  <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <i class="fa-solid fa-table-list text-indigo-600"></i> 匯入幹部職位 CSV（自動偵測雙模式）
+                  </h3>
+                  <p class="text-xs sm:text-sm text-slate-500 mt-1">
+                    欄位：<code class="bg-slate-100 px-1.5 py-0.5 rounded">職位, 職位缺額, 候選人名單</code>（支援逗號、Tab、空白分隔）。<br>
+                    ・<strong>有填候選人名單</strong> → 進入「老師指定名單模式」（人數不足缺額會顯示補填方框）。<br>
+                    ・<strong>候選人名單為空</strong> → 自動開啟「學生拖拉志願排序模式」。
+                  </p>
+                </div>
+                <div class="flex flex-wrap gap-2 shrink-0">
+                  <button onclick="App.downloadCadreSampleCSV(false)" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold transition">
+                    <i class="fa-solid fa-download mr-1"></i>範例(學生志願)
+                  </button>
+                  <button onclick="App.downloadCadreSampleCSV(true)" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold transition">
+                    <i class="fa-solid fa-download mr-1"></i>範例(老師名單)
+                  </button>
+                  <label class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold cursor-pointer shadow transition">
+                    <i class="fa-solid fa-upload mr-1.5"></i>上傳幹部 CSV
+                    <input type="file" accept=".csv,.tsv,.txt" class="hidden" onchange="App.handleCadreCSVUpload(this.files[0]); this.value='';" />
+                  </label>
+                </div>
+              </div>
+
+              <!-- 顯示目前匯入之職位清單 -->
+              ${cls.roles.length > 0 ? `
+                <div class="mt-6 pt-6 border-t border-slate-100">
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <div class="font-bold text-slate-800">
+                      目前模式：
+                      <span class="px-2.5 py-1 rounded-lg text-xs font-bold ${cls.mode === 'TEACHER_LIST' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}">
+                        ${cls.mode === 'TEACHER_LIST' ? '模式一：老師產生候選人名單' : '模式二：學生志願產生'}
+                      </span>
+                    </div>
+                    ${cls.mode === 'STUDENT_PREF' && cls.phase === 'PREF_OPEN' ? `
+                      <button onclick="App.state.adminTab='PREVIEW'; App.render();" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow">
+                        前往「志願配對預覽」 <i class="fa-solid fa-arrow-right ml-1"></i>
+                      </button>
+                    ` : ''}
+                  </div>
+
+                  <div class="overflow-x-auto">
+                    <table class="w-full text-left text-sm border border-slate-200 rounded-xl overflow-hidden">
+                      <thead class="bg-slate-50 text-xs text-slate-600 border-b border-slate-200">
+                        <tr>
+                          <th class="px-4 py-2.5">職位名稱</th>
+                          <th class="px-4 py-2.5">缺額</th>
+                          <th class="px-4 py-2.5">候選人名單 / 狀態</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-slate-100">
+                        ${cls.roles.map(r => {
+                          const insufficient = cls.mode === 'TEACHER_LIST' && r.teacherCandidates.length < r.vacancies;
+                          return `
+                            <tr class="${insufficient ? 'bg-rose-50/70' : ''}">
+                              <td class="px-4 py-3 font-bold text-slate-900">
+                                ${Utils.escapeHtml(r.name)}
+                                ${SYSTEM_CONFIG.CORE_ROLES_ORDER.includes(r.name) ? `<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">核心優先</span>` : ''}
+                              </td>
+                              <td class="px-4 py-3 font-bold text-indigo-700">${r.vacancies} 名</td>
+                              <td class="px-4 py-3">
+                                ${cls.mode === 'TEACHER_LIST' ? `
+                                  <div class="space-y-1.5">
+                                    <input id="cand-input-${r.id}" type="text" value="${Utils.escapeHtml(r.teacherCandidates.join('; '))}"
+                                      placeholder="請輸入候選人學號或姓名，以分號 ; 隔開"
+                                      class="w-full px-3 py-2 rounded-xl border ${insufficient ? 'border-rose-400 bg-white' : 'border-slate-300'} text-sm outline-none focus:border-indigo-500" />
+                                    ${insufficient ? `<p class="text-xs text-rose-600 font-semibold"><i class="fa-solid fa-circle-exclamation mr-1"></i>候選人數量（${r.teacherCandidates.length}）少於缺額（${r.vacancies}），請補上後再上傳名單！</p>` : ''}
+                                  </div>
+                                ` : `
+                                  <span class="text-xs text-slate-500">由學生拖拉志願動態產生</span>
+                                `}
+                              </td>
+                            </tr>
+                          `;
+                        }).join('')}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  ${cls.mode === 'TEACHER_LIST' && cls.phase === 'PREPARING' ? `
+                    <div class="mt-4 flex flex-wrap justify-end gap-3">
+                      <button onclick="App.handleSaveTeacherCandidates(false)" class="px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-sm font-bold transition">
+                        暫存補填名單
+                      </button>
+                      <button onclick="App.handleSaveTeacherCandidates(true)" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-md transition">
+                        <i class="fa-solid fa-rocket mr-1.5"></i>上傳名單並開放學生票選
+                      </button>
+                    </div>
+                  ` : ''}
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      },
+
+      /**
+       * 分頁三：志願配對預覽（模式二專用）
+       */
+      renderAdminPreviewTab(cls) {
+        if (cls.mode !== 'STUDENT_PREF' || cls.roles.length === 0) {
+          return `
+            <div class="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500">
+              <i class="fa-solid fa-clipboard-list text-4xl text-slate-300 mb-3 block"></i>
+              此功能適用於「模式二：學生志願產生」。請先上傳無候選人名單的幹部 CSV。
+            </div>
+          `;
+        }
+
+        const preview = ElectionEngine.buildPreferencePreview(cls);
+        const maxDepthOption = Math.max(1, cls.roles.length);
+        const canStart = cls.phase === 'PREF_OPEN';
+
+        return `
+          <div class="space-y-6">
+            <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <h3 class="text-lg font-bold text-slate-900">志願配對與分輪順序預覽</h3>
+                <p class="text-xs sm:text-sm text-slate-500 mt-1">
+                  系統已自動檢核「第一志願人數 ≤ 缺額」直接當選名單，並排除當選人於其他職務外。您可個別調整各職位收集至第幾志願。
+                </p>
+              </div>
+              ${canStart ? `
+                <button onclick="App.confirmPreviewAndStartVoting()"
+                  class="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-lg transition shrink-0">
+                  <i class="fa-solid fa-play mr-1.5"></i>確認名單並正式開啟投票
+                </button>
+              ` : `
+                <span class="px-4 py-2 rounded-xl bg-indigo-50 text-indigo-700 text-sm font-bold border border-indigo-200">
+                  <i class="fa-solid fa-lock mr-1.5"></i>已開啟投票（志願已鎖定）
+                </span>
+              `}
+            </div>
+
+            <!-- 預覽總表 -->
+            <div class="grid grid-cols-1 gap-4">
+              ${preview.rolePreviews.map(item => {
+                const { role, directWinners, remainingVacancies, depth, previewCandidates, isFallbackAll, orderIndex } = item;
+                const fullyAuto = remainingVacancies === 0;
+                return `
+                  <div class="bg-white rounded-2xl border ${fullyAuto ? 'border-emerald-300 bg-emerald-50/20' : 'border-slate-200'} p-5 shadow-sm">
+                    <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+                      <div class="flex items-center gap-2.5 flex-wrap">
+                        ${!fullyAuto && orderIndex !== -1 ? `
+                          <span class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold">預定第 ${orderIndex + 1} 順位</span>
+                        ` : `
+                          <span class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">🎉 第一志願直接足額當選</span>
+                        `}
+                        <h4 class="text-lg font-black text-slate-900">${Utils.escapeHtml(role.name)}</h4>
+                        <span class="text-xs font-semibold text-slate-500">總缺額 ${role.vacancies} ｜ 剩餘缺額 ${remainingVacancies}</span>
+                      </div>
+
+                      ${!fullyAuto && canStart ? `
+                        <div class="flex items-center gap-2 text-xs">
+                          <label class="text-slate-600 font-semibold">收集至前幾志願：</label>
+                          <select onchange="App.updateRolePrefDepth('${role.id}', this.value)"
+                            class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-indigo-700 outline-none">
+                            ${Array.from({ length: maxDepthOption }, (_, i) => i + 1).map(n => `
+                              <option value="${n}" ${depth === n ? 'selected' : ''}>前 ${n} 志願</option>
+                            `).join('')}
+                          </select>
+                        </div>
+                      ` : ''}
+                    </div>
+
+                    <!-- 第一志願直接當選區塊 -->
+                    ${directWinners.length > 0 ? `
+                      <div class="mb-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                        <div class="text-xs font-bold text-emerald-800 mb-1.5"><i class="fa-solid fa-crown mr-1"></i>第一志願直接當選（不再參與其他職務候選）：</div>
+                        <div class="flex flex-wrap gap-2">
+                          ${directWinners.map(w => `
+                            <span class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold shadow-sm">${Utils.escapeHtml(w.displayName)}</span>
+                          `).join('')}
+                        </div>
+                      </div>
+                    ` : ''}
+
+                    <!-- 待票選候選人預覽 -->
+                    ${!fullyAuto ? `
+                      <div>
+                        <div class="text-xs font-semibold text-slate-600 mb-2">
+                          ${isFallbackAll
+                            ? `<span class="text-amber-700"><i class="fa-solid fa-circle-info mr-1"></i>目前無填寫此志願之未當選學生（將於殘局階段納入所有未當選學生）</span>`
+                            : `預覽候選人名單（共 ${previewCandidates.length} 人，同色代表同志願序）：`
+                          }
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                          ${previewCandidates.map(c => {
+                            const st = Utils.getPrefRankStyle(c.prefRank);
+                            return `
+                              <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold ${st.bg} ${st.border} ${st.text}">
+                                <span class="px-1.5 py-0.5 rounded text-[10px] ${st.badge}">${c.prefRank ? `志願${c.prefRank}` : '全體'}</span>
+                                ${Utils.escapeHtml(c.displayName)}
+                              </span>
+                            `;
+                          }).join('')}
+                        </div>
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      },
+
+      /**
+       * 分頁四：即時開票控制與同票裁決
+       */
+      renderAdminLiveTab(cls) {
+        if (cls.phase === 'FINISHED') {
+          return this.renderFinalSummaryCard(cls, true);
+        }
+
+        if (cls.phase !== 'VOTING_ROUND' && cls.phase !== 'ENDGAME_VOTE') {
+          return `
+            <div class="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500">
+              <i class="fa-solid fa-tower-broadcast text-4xl text-slate-300 mb-3 block"></i>
+              尚未開始正式票選。請先完成名單確認或由「志願配對預覽」開啟投票。
+            </div>
+          `;
+        }
+
+        const activeStudents = ElectionEngine.getActiveStudents(cls);
+
+        // 終局配對控制畫面
+        if (cls.phase === 'ENDGAME_VOTE' && cls.endgame) {
+          const eg = cls.endgame;
+          const votedCount = activeStudents.filter(s => eg.ballots?.[s.studentId]).length;
+
+          return `
+            <div class="space-y-6">
+              <div class="bg-white rounded-2xl border border-purple-200 p-6 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
+                  <div>
+                    <span class="px-3 py-1 rounded-full bg-purple-100 text-purple-800 text-xs font-bold">終局全員配對票選</span>
+                    <h3 class="text-2xl font-black text-slate-900 mt-1">
+                      ${eg.status === 'VOTING' ? '全員配對投票進行中' : eg.status === 'TIE_BREAK' ? '⚠️ 終局配對出現同票，請老師裁決' : '終局開票結果公佈中'}
+                    </h3>
+                  </div>
+                  <div class="flex items-center gap-3">
+                    <div class="text-right">
+                      <div class="text-xs text-slate-500">剩餘時間</div>
+                      <div id="live-countdown-text" class="text-2xl font-black text-indigo-600">${eg.endTime ? Math.max(0, Math.ceil((eg.endTime - Date.now()) / 1000)) + ' 秒' : '暫停'}</div>
+                    </div>
+                    ${eg.status === 'VOTING' ? `
+                      <button onclick="App.adminEarlyCloseRound()" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold shadow">
+                        提前開票 (${votedCount}/${activeStudents.length})
+                      </button>
+                    ` : ''}
+                  </div>
+                </div>
+                ${eg.endTime ? `
+                  <div class="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+                    <div id="live-progress-bar" class="h-full bg-purple-600 progress-fill" style="width: 100%"></div>
+                  </div>
+                ` : ''}
+
+                ${eg.status === 'TIE_BREAK' ? `
+                  <div class="mt-6 p-5 rounded-2xl bg-rose-50 border-2 border-rose-300">
+                    <h4 class="font-bold text-rose-900 mb-2"><i class="fa-solid fa-gavel mr-1.5"></i>終局配對發生關鍵同票，請點擊指定優先當選組合：</h4>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+                      ${eg.tieOptions.map(opt => `
+                        <button onclick="App.submitEndgameTieBreak('${opt.roleId}', '${opt.studentId}')"
+                          class="p-4 rounded-xl bg-white hover:bg-emerald-50 border-2 border-rose-200 hover:border-emerald-500 text-left transition flex items-center justify-between">
+                          <div>
+                            <div class="font-black text-slate-900">${Utils.escapeHtml(opt.displayName)} → ${Utils.escapeHtml(opt.roleName)}</div>
+                            <div class="text-xs text-slate-500">得票數：${opt.votes} 票</div>
+                          </div>
+                          <span class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">指定當選</span>
+                        </button>
+                      `).join('')}
+                    </div>
+                  </div>
+                ` : ''}
+
+                ${eg.status === 'REVEAL' ? this.renderEndgameRevealList(eg) : ''}
+              </div>
+              ${this.renderElectedProgressBoard(cls)}
+            </div>
+          `;
+        }
+
+        // 單輪票選控制畫面
+        const round = cls.currentRound;
+        const votedCount = activeStudents.filter(s => round.votes?.[s.studentId]).length;
+
+        return `
+          <div class="space-y-6">
+            <div class="bg-white rounded-2xl border border-indigo-200 p-6 shadow-sm">
+              <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="px-3 py-1 rounded-full bg-indigo-100 text-indigo-800 text-xs font-bold">
+                      ${round.status === 'VOTING' ? '本輪票選進行中' : round.status === 'TIE_BREAK' ? '⚠️ 同票待裁決' : round.status === 'AUTO_ELECT_REVEAL' ? '免投票直接當選輪' : '開票結果顯示中'}
+                    </span>
+                    <span class="text-xs text-slate-500">剩餘缺額：${round.remainingVacancies} 名</span>
+                  </div>
+                  <h3 class="text-2xl sm:text-3xl font-black text-slate-900 mt-1">目前輪次：${Utils.escapeHtml(round.roleName)}</h3>
+                </div>
+                <div class="flex items-center gap-3">
+                  <div class="text-right">
+                    <div class="text-xs text-slate-500">${round.status === 'VOTING' ? '票選倒數' : round.status === 'TIE_BREAK' ? '等待老師指定' : '自動進入下一輪'}</div>
+                    <div id="live-countdown-text" class="text-2xl font-black text-indigo-600">
+                      ${round.endTime ? Math.max(0, Math.ceil((round.endTime - Date.now()) / 1000)) + ' 秒' : '暫停'}
+                    </div>
+                  </div>
+                  ${round.status === 'VOTING' ? `
+                    <button onclick="App.adminEarlyCloseRound()" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold shadow transition">
+                      提前結束計票 (${votedCount}/${activeStudents.length})
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+
+              ${round.endTime ? `
+                <div class="w-full h-3 bg-slate-100 rounded-full overflow-hidden mb-5">
+                  <div id="live-progress-bar" class="h-full ${round.status === 'VOTING' ? 'bg-indigo-600' : 'bg-emerald-500'} progress-fill" style="width: 100%"></div>
+                </div>
+              ` : ''}
+
+              <!-- 同票裁決面板 -->
+              ${round.status === 'TIE_BREAK' ? `
+                <div class="p-5 rounded-2xl bg-rose-50 border-2 border-rose-300 space-y-4">
+                  <div>
+                    <h4 class="font-black text-rose-900 text-lg"><i class="fa-solid fa-gavel mr-2"></i>發生同票！請老師指定 ${round.tieSlotsNeeded} 位當選人</h4>
+                    <p class="text-xs text-rose-700 mt-1">指定完成後，系統將公佈本輪開票結果並於倒數結束後自動進入下一輪。</p>
+                  </div>
+                  <div class="flex flex-wrap gap-3">
+                    ${round.tieCandidates.map(c => {
+                      const selected = App.state.tieSelection.includes(c.studentId);
+                      return `
+                        <button onclick="App.toggleTieCandidate('${c.studentId}')"
+                          class="px-5 py-3 rounded-xl border-2 font-bold text-sm transition flex items-center gap-2 ${selected ? 'bg-emerald-600 text-white border-emerald-700 shadow-md' : 'bg-white text-slate-800 border-rose-200 hover:border-emerald-400'}">
+                          <i class="fa-solid ${selected ? 'fa-square-check' : 'fa-regular fa-square'}"></i>
+                          ${Utils.escapeHtml(c.displayName)}（${c.votes} 票）
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                  <button onclick="App.submitRoundTieBreak()" class="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow transition">
+                    確認指定當選人
+                  </button>
+                </div>
+              ` : ''}
+
+              <!-- 候選人或開票結果 -->
+              ${round.status === 'VOTING' ? `
+                <div class="mt-4">
+                  <div class="text-xs font-semibold text-slate-500 mb-2">本輪候選人（已投 ${votedCount} / ${activeStudents.length} 人）：</div>
+                  <div class="flex flex-wrap gap-2.5">
+                    ${round.candidates.map(c => {
+                      const st = Utils.getPrefRankStyle(c.prefRank);
+                      return `<span class="px-3.5 py-2 rounded-xl border font-bold text-sm ${st.bg} ${st.border} ${st.text}">${Utils.escapeHtml(c.displayName)}</span>`;
+                    }).join('')}
+                  </div>
+                </div>
+              ` : ''}
+
+              ${round.status === 'REVEAL' ? this.renderRoundRevealChart(round) : ''}
+              ${round.status === 'AUTO_ELECT_REVEAL' ? this.renderAutoElectCard(round) : ''}
+            </div>
+
+            ${this.renderElectedProgressBoard(cls)}
+          </div>
+        `;
+      },
+
+      renderElectedProgressBoard(cls) {
+        return `
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h4 class="font-bold text-slate-900 mb-3 text-sm"><i class="fa-solid fa-award text-amber-500 mr-1.5"></i>各職位目前已當選進度</h4>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              ${cls.roles.map(r => {
+                const filled = (r.elected?.length || 0) >= r.vacancies;
+                return `
+                  <div class="p-3.5 rounded-xl border ${filled ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/50'}">
+                    <div class="flex items-center justify-between mb-1.5">
+                      <span class="font-bold text-slate-900 text-sm">${Utils.escapeHtml(r.name)}</span>
+                      <span class="text-xs font-semibold ${filled ? 'text-emerald-700' : 'text-slate-500'}">${r.elected?.length || 0} / ${r.vacancies}</span>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                      ${(r.elected || []).length === 0
+                        ? `<span class="text-xs text-slate-400">待票選</span>`
+                        : r.elected.map(e => `<span class="px-2 py-0.5 rounded-md bg-white border border-emerald-200 text-emerald-800 text-xs font-bold">${Utils.escapeHtml(e.displayName)}</span>`).join('')}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      },
+
+      /**
+       * 分頁五：Firebase & EmailJS 串接設定指南
+       */
+      renderFirebaseGuideTab() {
+        return `
+          <div class="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6 text-sm text-slate-700 leading-relaxed">
+            <div>
+              <h3 class="text-xl font-black text-slate-900 mb-2"><i class="fa-solid fa-cloud-arrow-up text-indigo-600 mr-2"></i>正式上線串接指南（全免費方案）</h3>
+              <p class="text-slate-500">當您在本地模擬模式測試滿意後，只需花 5 分鐘完成以下兩項免費設定，並將金鑰貼進本檔案最上方的 <code class="bg-slate-100 px-1.5 py-0.5 rounded">SYSTEM_CONFIG</code> 即可讓全班透過網路即時同步投票！</p>
+            </div>
+
+            <div class="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <h4 class="font-bold text-slate-900 text-base">步驟一：設定兩位老師的 Gmail</h4>
+              <p>打開本 HTML 檔案，找到 <code>AUTHORIZED_TEACHERS</code>，將 <code>teacher1@gmail.com</code> 與 <code>teacher2@gmail.com</code> 改為兩位老師真實的 Gmail 信箱與姓名。</p>
+            </div>
+
+            <div class="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <h4 class="font-bold text-slate-900 text-base">步驟二：建立免費 Firebase 專案（Google 登入 + 即時資料庫）</h4>
+              <ol class="list-decimal list-inside space-y-1.5 ml-1">
+                <li>前往 <strong>console.firebase.google.com</strong> 新增一個免費專案。</li>
+                <li>左側選單點選 <strong>Authentication → 登入方式</strong>，啟用 <strong>Google</strong> 登入。</li>
+                <li>左側選單點選 <strong>Firestore Database → 建立資料庫</strong>（位置選 <code>asia-east1</code> 台灣機房）。</li>
+                <li>點選專案設定（齒輪圖示）→ 新增網頁應用程式（<code>&lt;/&gt;</code>），複製 <code>firebaseConfig</code> 物件貼入本檔案的 <code>SYSTEM_CONFIG.FIREBASE_CONFIG</code>。</li>
+              </ol>
+            </div>
+
+            <div class="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <h4 class="font-bold text-slate-900 text-base">步驟三：建立免費 EmailJS（每月 200 封免費寄信）</h4>
+              <ol class="list-decimal list-inside space-y-1.5 ml-1">
+                <li>前往 <strong>emailjs.com</strong> 註冊免費帳號，綁定老師的 Gmail 作為寄信服務（取得 <code>serviceId</code>）。</li>
+                <li>建立兩個信件範本（變數使用 <code>{{to_email}}</code>、<code>{{subject}}</code>、<code>{{message}}</code>、<code>{{reset_link}}</code>）。</li>
+                <li>將 <code>publicKey</code>、<code>serviceId</code> 與範本 ID 填入本檔案的 <code>SYSTEM_CONFIG.EMAILJS_CONFIG</code>。</li>
+              </ol>
+            </div>
+          </div>
+        `;
+      },
+
+      /*******************************************************************
+       * 學生端主畫面（依據班級階段自動切換）
+       *******************************************************************/
+      renderStudentMain() {
+        const { classId, studentId } = App.state.session;
+        const cls = DataStore.getClass(classId);
+        const stu = cls.students[studentId];
+
+        // 階段 1：尚未匯入或老師正在補齊名單
+        if (cls.phase === 'IDLE' || cls.phase === 'PREPARING') {
+          return `
+            <div class="max-w-xl mx-auto py-16 text-center animate-fade-in">
+              <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-10">
+                <div class="w-20 h-20 mx-auto rounded-full bg-amber-100 text-amber-600 flex items-center justify-center text-4xl mb-6">
+                  <i class="fa-solid fa-hourglass-half fa-spin" style="--fa-animation-duration: 3s;"></i>
+                </div>
+                <h2 class="text-2xl font-black text-slate-900 mb-3">幹部票選名單準備中...</h2>
+                <p class="text-slate-500 text-sm">
+                  您好，<strong>${Utils.escapeHtml(stu.displayName)}</strong>！老師正在確認本學期幹部候選人名單，開放後畫面將自動更新，請稍候。
+                </p>
+              </div>
+            </div>
+          `;
+        }
+
+        // 階段 2：學生志願拖拉排序（新學期你想擔任什麼幹部？）
+        if (cls.phase === 'PREF_OPEN') {
+          return this.renderStudentPreferencePage(cls, stu);
+        }
+
+        // 階段 3：分輪票選進行中
+        if (cls.phase === 'VOTING_ROUND' && cls.currentRound) {
+          return this.renderStudentVotingRound(cls, stu);
+        }
+
+        // 階段 4：終局全員拖拉配對票選
+        if (cls.phase === 'ENDGAME_VOTE' && cls.endgame) {
+          return this.renderStudentEndgamePage(cls, stu);
+        }
+
+        // 階段 5：全部結束，顯示幹部當選總名單
+        if (cls.phase === 'FINISHED') {
+          return this.renderFinalSummaryCard(cls, false);
+        }
+
+        return '';
+      },
+
+      /**
+       * 學生端：「新學期你想擔任什麼幹部？」拖拉交換排序頁面
+       */
+      renderStudentPreferencePage(cls, stu) {
+        if (App.state.prefDraft.length !== cls.roles.length) {
+          App.initPrefDraft(cls, stu);
+        }
+        const draft = App.state.prefDraft;
+        const placedSet = new Set(draft.filter(Boolean));
+        const availableRoles = cls.roles.filter(r => !placedSet.has(r.id));
+        const roleMap = {};
+        cls.roles.forEach(r => { roleMap[r.id] = r; });
+
+        return `
+          <div class="max-w-5xl mx-auto space-y-6 animate-fade-in">
+            <div class="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+                <div>
+                  <span class="inline-block px-3 py-1 rounded-full bg-sky-100 text-sky-800 text-xs font-bold mb-2">志願序排序階段</span>
+                  <h2 class="text-2xl sm:text-3xl font-black text-slate-900">新學期你想擔任什麼幹部？</h2>
+                  <p class="text-xs sm:text-sm text-slate-500 mt-1">
+                    請將上方的「職位方塊」<strong>拖拉（或點擊）</strong>到下方水平排列的順序框框中。若拖入已有方塊的框框，系統會自動交換位置！數量由你自由決定，老師開啟投票前皆可修改重送。
+                  </p>
+                </div>
+                ${stu.prefSubmittedAt ? `
+                  <span class="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold shrink-0">
+                    <i class="fa-solid fa-circle-check mr-1"></i>已於 ${Utils.formatTime(stu.prefSubmittedAt)} 送出（可再修改）
+                  </span>
+                ` : ''}
+              </div>
+
+              <!-- 上方：待選職位方塊區 -->
+              <div class="mb-8">
+                <div class="text-sm font-bold text-slate-700 mb-3 flex items-center gap-2">
+                  <i class="fa-solid fa-cubes text-indigo-500"></i> 可選幹部職位（上方待選區）
+                </div>
+                <div ondragover="App.onDragOver(event)" ondragleave="App.onDragLeave(event)" ondrop="App.onPrefDropToPool(event)"
+                  class="drop-zone min-h-[88px] p-4 rounded-2xl bg-slate-50 border-2 border-dashed border-slate-300 flex flex-wrap gap-3 items-center">
+                  ${availableRoles.length === 0 ? `
+                    <div class="w-full text-center text-xs text-slate-400 py-3">所有職位皆已放入下方志願框中（可將下方方塊拖回此區取消）</div>
+                  ` : availableRoles.map(role => {
+                    const isSelected = App.state.selectedPoolItem === role.id;
+                    return `
+                      <div draggable="true"
+                        ondragstart="App.onPrefDragStart(event, 'pool', '${role.id}')"
+                        ondragend="App.onDragEnd(event)"
+                        onclick="App.onPrefTapPool('${role.id}')"
+                        class="draggable-tile cursor-grab active:cursor-grabbing px-5 py-3 rounded-2xl bg-white border-2 ${isSelected ? 'selected-ring bg-indigo-50' : 'border-indigo-200'} shadow-sm flex items-center gap-2">
+                        <i class="fa-solid fa-grip-vertical text-slate-300 text-xs"></i>
+                        <span class="font-bold text-slate-900">${Utils.escapeHtml(role.name)}</span>
+                        <span class="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-semibold">缺額${role.vacancies}</span>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <!-- 下方：水平排列的順序空白框框（數量 = 職位總數） -->
+              <div class="mb-8">
+                <div class="text-sm font-bold text-slate-700 mb-3 flex items-center gap-2">
+                  <i class="fa-solid fa-list-ol text-emerald-600"></i> 我的志願順序（水平排列，共 ${cls.roles.length} 格，拖入已有框內可自動交換）
+                </div>
+                <div class="flex flex-wrap gap-3 sm:gap-4 items-stretch">
+                  ${draft.map((rid, idx) => {
+                    const role = rid ? roleMap[rid] : null;
+                    const isSlotSelected = App.state.selectedSlotIndex === idx;
+                    const st = Utils.getPrefRankStyle(idx + 1);
+                    return `
+                      <div class="flex items-center gap-2">
+                        <span class="w-7 h-7 rounded-full ${role ? st.badge : 'bg-slate-200 text-slate-600'} text-xs font-black flex items-center justify-center shrink-0 shadow-sm">
+                          ${idx + 1}
+                        </span>
+                        <div
+                          ondragover="App.onDragOver(event)"
+                          ondragleave="App.onDragLeave(event)"
+                          ondrop="App.onPrefDropToSlot(event, ${idx})"
+                          onclick="App.onPrefTapSlot(${idx})"
+                          class="drop-zone w-36 sm:w-40 h-16 rounded-2xl border-2 flex items-center justify-center p-2 cursor-pointer transition ${
+                            role
+                              ? `${st.bg} ${st.border} ${isSlotSelected ? 'selected-ring' : ''}`
+                              : `border-dashed border-slate-300 bg-slate-50/70 hover:border-indigo-400`
+                          }">
+                          ${role ? `
+                            <div draggable="true"
+                              ondragstart="App.onPrefDragStart(event, 'slot', ${idx})"
+                              ondragend="App.onDragEnd(event)"
+                              class="draggable-tile w-full h-full flex items-center justify-between px-2.5 cursor-grab active:cursor-grabbing">
+                              <span class="font-bold text-sm ${st.text} truncate">${Utils.escapeHtml(role.name)}</span>
+                              <button type="button" onclick="App.removePrefFromSlot(${idx}, event)"
+                                class="w-5 h-5 rounded-full hover:bg-black/10 flex items-center justify-center text-xs ${st.text} opacity-70 hover:opacity-100" title="移回上方">
+                                <i class="fa-solid fa-xmark"></i>
+                              </button>
+                            </div>
+                          ` : `
+                            <span class="text-xs text-slate-400 select-none">第 ${idx + 1} 志願</span>
+                          `}
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <!-- 送出按鈕 -->
+              <div class="flex flex-col sm:flex-row items-center justify-between gap-4 pt-5 border-t border-slate-100">
+                <div class="text-xs text-slate-500">
+                  目前已選填 <strong class="text-indigo-700 text-sm">${draft.filter(Boolean).length}</strong> 個職務志願（可不填滿）。
+                </div>
+                <div class="flex gap-3 w-full sm:w-auto">
+                  <button onclick="App.state.prefDraft = new Array(${cls.roles.length}).fill(null); App.render();"
+                    class="flex-1 sm:flex-none px-5 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm transition">
+                    清空重排
+                  </button>
+                  <button onclick="App.submitStudentPreferences()"
+                    class="flex-1 sm:flex-none px-8 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-lg transition">
+                    <i class="fa-solid fa-paper-plane mr-1.5"></i>送出志願排序
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      },
+
+      /**
+       * 學生端：單輪幹部票選 / 計票 / 開票頁面
+       */
+      renderStudentVotingRound(cls, stu) {
+        const round = cls.currentRound;
+        const hasVoted = Boolean(round.votes?.[stu.studentId]);
+
+        return `
+          <div class="max-w-4xl mx-auto space-y-6 animate-fade-in">
+            <div class="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-md">
+              <!-- 頂部：幹部職務名稱、第一志願當選者、剩餘缺額與倒數計時條 -->
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+                <div>
+                  <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold mb-2">
+                    <i class="fa-solid fa-bullhorn"></i> 學生幹部票選頁面
+                  </div>
+                  <h2 class="text-3xl font-black text-slate-900">${Utils.escapeHtml(round.roleName)}</h2>
+                </div>
+                <div class="flex items-center gap-4">
+                  ${round.status === 'VOTING' ? `
+                    <div class="px-4 py-2 rounded-2xl bg-indigo-50 border border-indigo-200 text-center">
+                      <div class="text-[11px] font-semibold text-indigo-600">剩餘缺額</div>
+                      <div class="text-2xl font-black text-indigo-800">${round.remainingVacancies}</div>
+                    </div>
+                  ` : ''}
+                  <div class="px-4 py-2 rounded-2xl bg-slate-900 text-white text-center min-w-[92px]">
+                    <div class="text-[11px] text-slate-300">${round.status === 'VOTING' ? '票選倒數' : round.status === 'TIE_BREAK' ? '同票裁決' : '下輪倒數'}</div>
+                    <div id="live-countdown-text" class="text-xl font-black text-amber-400">
+                      ${round.endTime ? Math.max(0, Math.ceil((round.endTime - Date.now()) / 1000)) + ' 秒' : '等待中'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 倒數計時進度條 -->
+              ${round.endTime ? `
+                <div class="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden mb-5">
+                  <div id="live-progress-bar" class="h-full ${round.status === 'VOTING' ? 'bg-indigo-600' : 'bg-emerald-500'} progress-fill" style="width: 100%"></div>
+                </div>
+              ` : ''}
+
+              <!-- 第一志願 / 先前已當選者顯示 -->
+              ${(round.preElected && round.preElected.length > 0 && round.status !== 'AUTO_ELECT_REVEAL') ? `
+                <div class="mb-6 p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center gap-2">
+                  <span class="text-xs font-bold text-emerald-800"><i class="fa-solid fa-crown mr-1"></i>已先錄取（第一志願／免投票當選）：</span>
+                  ${round.preElected.map(w => `
+                    <span class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">${Utils.escapeHtml(w.displayName)}</span>
+                  `).join('')}
+                </div>
+              ` : ''}
+
+              <!-- 狀態 A：投票進行中 -->
+              ${round.status === 'VOTING' ? (
+                hasVoted ? `
+                  <div class="py-12 text-center bg-slate-50 rounded-2xl border border-slate-200">
+                    <div class="w-16 h-16 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-3xl mb-4">
+                      <i class="fa-solid fa-check"></i>
+                    </div>
+                    <h3 class="text-xl font-bold text-slate-900 mb-1">您已完成本輪投票</h3>
+                    <p class="text-sm text-slate-500">計票中，請靜待倒數結束後自動公佈開票結果...</p>
+                  </div>
+                ` : `
+                  <div class="space-y-6">
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>請從下方水平並列候選人中選擇最多 <strong class="text-indigo-700">${round.remainingVacancies}</strong> 位（相同顏色代表相同志願序，由小而大排列）：</span>
+                      <span>已選 <strong class="text-indigo-700">${App.state.selectedCandidates.length}</strong> / ${round.remainingVacancies}</span>
+                    </div>
+
+                    <!-- 水平並列候選人名單方塊 -->
+                    <div class="flex flex-wrap gap-3 sm:gap-4">
+                      ${round.candidates.map(c => {
+                        const st = Utils.getPrefRankStyle(c.prefRank);
+                        const isSelected = App.state.selectedCandidates.includes(c.studentId);
+                        return `
+                          <button type="button" onclick="App.toggleVoteCandidate('${c.studentId}')"
+                            class="relative min-w-[140px] flex-1 sm:flex-none p-4 rounded-2xl border-2 text-left transition-all ${st.bg} ${isSelected ? 'border-indigo-600 ring-4 ring-indigo-200 scale-[1.02] shadow-md' : `${st.border} hover:shadow-md`}">
+                            <div class="flex items-center justify-between gap-2 mb-2">
+                              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${st.badge}">${st.label}</span>
+                              <i class="fa-solid ${isSelected ? 'fa-circle-check text-indigo-600 text-lg' : 'fa-regular fa-circle text-slate-300 text-lg'}"></i>
+                            </div>
+                            <div class="text-lg font-black ${st.text}">${Utils.escapeHtml(c.displayName)}</div>
+                          </button>
+                        `;
+                      }).join('')}
+                    </div>
+
+                    <div class="pt-4 border-t border-slate-100 flex justify-end">
+                      <button onclick="App.submitRoundVote()"
+                        class="w-full sm:w-auto px-10 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-base shadow-lg transition">
+                        <i class="fa-solid fa-check-to-slot mr-2"></i>票選完成
+                      </button>
+                    </div>
+                  </div>
+                `
+              ) : ''}
+
+              <!-- 狀態 B：同票等待老師裁決 -->
+              ${round.status === 'TIE_BREAK' ? `
+                <div class="py-12 text-center bg-amber-50 rounded-2xl border-2 border-amber-200">
+                  <div class="w-16 h-16 mx-auto rounded-full bg-amber-200 text-amber-800 flex items-center justify-center text-3xl mb-4 animate-bounce">
+                    <i class="fa-solid fa-scale-balanced"></i>
+                  </div>
+                  <h3 class="text-xl font-black text-amber-900 mb-2">出現同票，等待老師裁決中...</h3>
+                  <p class="text-sm text-amber-700">老師於後台指定當選人後，將立刻顯示開票結果並自動進入下一輪。</p>
+                </div>
+              ` : ''}
+
+              <!-- 狀態 C：開票結果排行榜（高到低，廢票統一列最後） -->
+              ${round.status === 'REVEAL' ? this.renderRoundRevealChart(round) : ''}
+
+              <!-- 狀態 D：免投票直接當選輪 -->
+              ${round.status === 'AUTO_ELECT_REVEAL' ? this.renderAutoElectCard(round) : ''}
+            </div>
+          </div>
+        `;
+      },
+
+      /**
+       * 單輪開票結果元件（依票數高到低排列，廢票固定最後）
+       */
+      renderRoundRevealChart(round) {
+        const maxVotes = Math.max(1, ...(round.results || []).map(r => r.votes), round.invalidVotes || 0);
+        return `
+          <div class="space-y-3 mt-2">
+            <h4 class="font-black text-slate-900 text-base flex items-center gap-2">
+              <i class="fa-solid fa-chart-bar text-indigo-600"></i> 本輪開票結果（依得票數由高至低）
+            </h4>
+            ${(round.results || []).map((r, i) => {
+              const pct = Math.round((r.votes / maxVotes) * 100);
+              return `
+                <div class="p-3.5 rounded-xl border ${r.elected ? 'border-emerald-300 bg-emerald-50/70' : 'border-slate-200 bg-white'}">
+                  <div class="flex items-center justify-between mb-1.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full ${r.elected ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'} text-xs font-bold flex items-center justify-center">${i + 1}</span>
+                      <span class="font-bold text-slate-900">${Utils.escapeHtml(r.displayName)}</span>
+                      ${r.elected ? `<span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-bold">🎉 當選</span>` : ''}
+                    </div>
+                    <span class="font-black text-slate-900">${r.votes} 票</span>
+                  </div>
+                  <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div class="h-full ${r.elected ? 'bg-emerald-500' : 'bg-indigo-400'} rounded-full" style="width: ${pct}%"></div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+
+            <!-- 廢票統一列於最後一個 -->
+            <div class="p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50">
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="font-bold text-slate-500 text-sm"><i class="fa-solid fa-ban mr-1.5"></i>廢票（逾時未完成票選）</span>
+                <span class="font-bold text-slate-600">${round.invalidVotes || 0} 票</span>
+              </div>
+              <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                <div class="h-full bg-slate-400 rounded-full" style="width: ${Math.round(((round.invalidVotes || 0) / maxVotes) * 100)}%"></div>
+              </div>
+            </div>
+          </div>
+        `;
+      },
+
+      /**
+       * 免投票直接當選輪畫面
+       */
+      renderAutoElectCard(round) {
+        return `
+          <div class="p-6 rounded-2xl bg-emerald-50 border-2 border-emerald-300 text-center space-y-4">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold">
+              <i class="fa-solid fa-sparkles"></i> 免投票直接當選輪
+            </div>
+            <h4 class="text-xl font-black text-emerald-950">本職位候選人數符合剩餘缺額，恭喜以下同學直接當選！</h4>
+            <div class="flex flex-wrap justify-center gap-3">
+              ${(round.preElected || []).map(w => `
+                <div class="px-5 py-3 rounded-2xl bg-white border-2 border-emerald-400 shadow-sm">
+                  <div class="font-black text-lg text-emerald-900">${Utils.escapeHtml(w.displayName)}</div>
+                  <div class="text-xs text-emerald-600 font-semibold">${Utils.escapeHtml(w.method)}</div>
+                </div>
+              `).join('')}
+            </div>
+            <p class="text-xs text-emerald-700">倒數結束後將自動進入下一輪...</p>
+          </div>
+        `;
+      },
+
+      /**
+       * 學生端：終局全員拖拉配對票選頁面
+       */
+      renderStudentEndgamePage(cls, stu) {
+        const eg = cls.endgame;
+        App.ensureEndgameDraft(cls);
+        const hasVoted = Boolean(eg.ballots?.[stu.studentId]);
+
+        const placedStudentIds = new Set();
+        Object.values(App.state.endgameDraft).forEach(arr => arr.forEach(sid => { if (sid) placedStudentIds.add(sid); }));
+        const poolStudents = eg.remainingStudents.filter(s => !placedStudentIds.has(s.studentId));
+        const stuMap = {};
+        eg.remainingStudents.forEach(s => { stuMap[s.studentId] = s; });
+
+        return `
+          <div class="max-w-5xl mx-auto animate-fade-in">
+            <div class="bg-white rounded-3xl border-2 border-purple-200 p-6 sm:p-8 shadow-md space-y-6">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <span class="px-3 py-1 rounded-full bg-purple-100 text-purple-800 text-xs font-bold">終局全員配對票選</span>
+                  <h2 class="text-2xl sm:text-3xl font-black text-slate-900 mt-1">請為剩餘同學配對最後職務！</h2>
+                  <p class="text-xs sm:text-sm text-slate-500 mt-1">
+                    全班皆可參與投票。請將上方「剩餘候選人姓名方塊」拖拉（或點擊）至下方未足額職務的空白方框中，最後將依全班票數公佈當選職務。
+                  </p>
+                </div>
+                <div class="px-4 py-2 rounded-2xl bg-slate-900 text-white text-center min-w-[96px] shrink-0">
+                  <div class="text-[11px] text-slate-300">${eg.status === 'VOTING' ? '倒數計時' : eg.status === 'TIE_BREAK' ? '同票裁決' : '即將結束'}</div>
+                  <div id="live-countdown-text" class="text-xl font-black text-amber-400">
+                    ${eg.endTime ? Math.max(0, Math.ceil((eg.endTime - Date.now()) / 1000)) + ' 秒' : '等待中'}
+                  </div>
+                </div>
+              </div>
+
+              ${eg.endTime ? `
+                <div class="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div id="live-progress-bar" class="h-full bg-purple-600 progress-fill" style="width: 100%"></div>
+                </div>
+              ` : ''}
+
+              ${eg.status === 'VOTING' ? (
+                hasVoted ? `
+                  <div class="py-12 text-center bg-purple-50/60 rounded-2xl border border-purple-200">
+                    <i class="fa-solid fa-circle-check text-4xl text-purple-600 mb-3 block"></i>
+                    <h3 class="text-xl font-bold text-slate-900">已完成終局配對投票</h3>
+                    <p class="text-sm text-slate-500 mt-1">等待全班倒數結束並統計最終配對結果...</p>
+                  </div>
+                ` : `
+                  <!-- 上方：剩餘候選人姓名方塊 -->
+                  <div>
+                    <div class="text-sm font-bold text-slate-700 mb-2.5">剩餘未當選候選人（拖拉或點擊選取）：</div>
+                    <div class="min-h-[76px] p-4 rounded-2xl bg-slate-50 border-2 border-dashed border-slate-300 flex flex-wrap gap-3 items-center">
+                      ${poolStudents.length === 0 ? `<span class="text-xs text-slate-400">所有剩餘候選人皆已放入下方職務方框</span>` : poolStudents.map(s => {
+                        const isSel = App.state.selectedEndgameStudent === s.studentId;
+                        return `
+                          <div draggable="true"
+                            ondragstart="App.onEndgameDragStart(event, 'pool', '${s.studentId}')"
+                            ondragend="App.onDragEnd(event)"
+                            onclick="App.onEndgameTapPool('${s.studentId}')"
+                            class="draggable-tile cursor-grab px-4 py-2.5 rounded-xl bg-white border-2 ${isSel ? 'selected-ring bg-purple-50' : 'border-purple-200'} font-bold text-slate-900 shadow-sm">
+                            <i class="fa-solid fa-user text-purple-500 mr-1.5 text-xs"></i>${Utils.escapeHtml(s.displayName)}
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+
+                  <!-- 下方：未足額職務並列與空白方框 -->
+                  <div>
+                    <div class="text-sm font-bold text-slate-700 mb-3">未足額職務配對框（點擊已放入的方塊可移回上方）：</div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                      ${eg.remainingRoles.map(r => `
+                        <div class="p-4 rounded-2xl bg-purple-50/40 border border-purple-200">
+                          <div class="font-black text-purple-950 text-center mb-3 pb-2 border-b border-purple-200">
+                            ${Utils.escapeHtml(r.roleName)} <span class="text-xs font-semibold text-purple-600">(缺額 ${r.remainingVacancies})</span>
+                          </div>
+                          <div class="space-y-2.5">
+                            ${(App.state.endgameDraft[r.roleId] || []).map((sid, idx) => {
+                              const placed = sid ? stuMap[sid] : null;
+                              return `
+                                <div
+                                  ondragover="App.onDragOver(event)"
+                                  ondragleave="App.onDragLeave(event)"
+                                  ondrop="App.onEndgameDropToSlot(event, '${r.roleId}', ${idx})"
+                                  onclick="App.onEndgameTapSlot('${r.roleId}', ${idx})"
+                                  class="drop-zone h-14 rounded-xl border-2 flex items-center justify-center cursor-pointer transition ${
+                                    placed ? 'bg-purple-600 text-white border-purple-700 font-bold shadow' : 'bg-white border-dashed border-purple-300 text-slate-400 text-xs hover:border-purple-500'
+                                  }">
+                                  ${placed ? `
+                                    <div draggable="true"
+                                      ondragstart="App.onEndgameDragStart(event, 'slot', '${placed.studentId}', '${r.roleId}', ${idx})"
+                                      ondragend="App.onDragEnd(event)"
+                                      class="w-full h-full flex items-center justify-center gap-2 px-3">
+                                      <span>${Utils.escapeHtml(placed.displayName)}</span>
+                                      <i class="fa-solid fa-xmark text-xs opacity-70"></i>
+                                    </div>
+                                  ` : `拖入候選人 #${idx + 1}`}
+                                </div>
+                              `;
+                            }).join('')}
+                          </div>
+                        </div>
+                      `).join('')}
+                    </div>
+                  </div>
+
+                  <div class="pt-4 border-t border-slate-100 flex justify-end">
+                    <button onclick="App.submitEndgameVote()" class="w-full sm:w-auto px-10 py-3.5 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-black shadow-lg transition">
+                      <i class="fa-solid fa-check-to-slot mr-2"></i>票選完成
+                    </button>
+                  </div>
+                `
+              ) : ''}
+
+              ${eg.status === 'TIE_BREAK' ? `
+                <div class="py-12 text-center bg-amber-50 rounded-2xl border-2 border-amber-200">
+                  <i class="fa-solid fa-scale-balanced text-4xl text-amber-600 mb-3 block animate-bounce"></i>
+                  <h3 class="text-xl font-black text-amber-900">終局配對出現同票，等待老師裁決中...</h3>
+                </div>
+              ` : ''}
+
+              ${eg.status === 'REVEAL' ? this.renderEndgameRevealList(eg) : ''}
+            </div>
+          </div>
+        `;
+      },
+
+      renderEndgameRevealList(eg) {
+        return `
+          <div class="space-y-3 mt-4">
+            <h4 class="font-black text-purple-950 text-lg"><i class="fa-solid fa-trophy text-amber-500 mr-2"></i>終局配對開票結果（剩餘候選人當選職務與得票數）</h4>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              ${(eg.assignments || []).map(a => `
+                <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-300 flex items-center justify-between">
+                  <div>
+                    <div class="text-xs font-bold text-emerald-700">${Utils.escapeHtml(a.roleName)}</div>
+                    <div class="text-lg font-black text-slate-900">${Utils.escapeHtml(a.displayName)}</div>
+                  </div>
+                  <div class="px-3 py-1 rounded-xl bg-emerald-600 text-white text-sm font-black">
+                    ${a.votes} 票
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+            <div class="text-xs text-slate-500 text-right">本輪廢票：${eg.invalidVotes || 0} 票（倒數結束後進入當選總名單）</div>
+          </div>
+        `;
+      },
+
+      /**
+       * 最終畫面：本學期幹部當選總名單
+       */
+      renderFinalSummaryCard(cls, isAdmin) {
+        return `
+          <div class="max-w-5xl mx-auto animate-fade-in">
+            <div class="bg-white rounded-3xl border border-emerald-200 shadow-lg overflow-hidden">
+              <div class="bg-gradient-to-r from-indigo-600 via-blue-600 to-emerald-600 p-8 text-white text-center">
+                <div class="w-16 h-16 mx-auto rounded-2xl bg-white/20 backdrop-blur flex items-center justify-center text-3xl mb-4">
+                  <i class="fa-solid fa-award"></i>
+                </div>
+                <h2 class="text-2xl sm:text-4xl font-black mb-2">本學期幹部當選總名單</h2>
+                <p class="text-indigo-100 text-sm">${Utils.escapeHtml(cls.className)}・所有輪次票選已圓滿完成！</p>
+              </div>
+
+              <div class="p-6 sm:p-8">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  ${cls.roles.map(r => `
+                    <div class="p-5 rounded-2xl border border-slate-200 bg-slate-50/70 flex flex-col justify-between">
+                      <div>
+                        <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-200">
+                          <h3 class="font-black text-lg text-slate-900">${Utils.escapeHtml(r.name)}</h3>
+                          <span class="text-xs font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-700">缺額 ${r.vacancies}</span>
+                        </div>
+                        <div class="space-y-2">
+                          ${(!r.elected || r.elected.length === 0) ? `
+                            <div class="text-xs text-slate-400 py-2">從缺（剩餘可用人數不足）</div>
+                          ` : r.elected.map(e => `
+                            <div class="p-2.5 rounded-xl bg-white border border-emerald-200 flex items-center justify-between gap-2 shadow-sm">
+                              <span class="font-bold text-slate-900">${Utils.escapeHtml(e.displayName)}</span>
+                              <span class="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
+                                ${e.votes !== null && e.votes !== undefined ? `${e.votes} 票` : Utils.escapeHtml(e.method)}
+                              </span>
+                            </div>
+                          `).join('')}
+                        </div>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+
+                ${isAdmin ? `
+                  <div class="mt-8 pt-6 border-t border-slate-100 flex flex-wrap justify-between items-center gap-3">
+                    <span class="text-xs text-slate-500">名單已自動依兩位數座號與姓名去識別化格式整理。</span>
+                    <button onclick="App.exportFinalResultsCSV()" class="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-md transition">
+                      <i class="fa-solid fa-file-csv mr-2"></i>匯出當選結果 CSV
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    };
+
+    /*************************************************************************
+     * 9. 本地體驗模擬輔助工具 (方便您不接 Firebase 就能一鍵體驗所有複雜情境)
+     *************************************************************************/
+    const DemoHelper = {
+      getTargetClassId() {
+        return App.state.session?.classId || 'class_A';
+      },
+
+      async seedSampleClass() {
+        const classId = this.getTargetClassId();
+        const cls = DataStore.getClass(classId);
+
+        // 載入 12 位去識別化範例學生（密碼預設皆設為 1234，唯 114001 保留「首次登入」讓您測試！）
+        const rawStudents = [
+          [1, '114001', '王小明'], [2, '114002', '李華'], [3, '114003', '張雅婷'],
+          [4, '114004', '陳俊傑'], [5, '114005', '林佳穎'], [6, '114006', '黃柏翰'],
+          [7, '114007', '吳佩珊'], [8, '114008', '劉宇軒'], [9, '114009', '蔡宗翰'],
+          [10, '114010', '鄭思涵'], [11, '114011', '歐陽建國'], [12, '114012', '許家豪']
+        ];
+
+        cls.students = {};
+        rawStudents.forEach(([seat, sid, name]) => {
+          cls.students[sid] = {
+            studentId: sid,
+            seat: String(seat).padStart(2, '0'),
+            displayName: Utils.anonymizeStudentName(seat, name),
+            email: sid === '114001' ? '' : `${sid}@school.edu.tw`,
+            passwordHash: sid === '114001' ? '' : Utils.sha256('1234'),
+            hasLoggedIn: false,
+            failCount: 0,
+            isLocked: false,
+            resetToken: null,
+            preferences: [],
+            prefSubmittedAt: null,
+            lastLoginAt: null
+          };
+        });
+
+        // 載入 6 個幹部職位（模式二：學生填志願，總缺額 8 名）
+        cls.roles = [
+          { id: 'R_1', name: '班長', vacancies: 1, teacherCandidates: [], maxPrefDepth: 2, elected: [] },
+          { id: 'R_2', name: '副班長', vacancies: 1, teacherCandidates: [], maxPrefDepth: 2, elected: [] },
+          { id: 'R_3', name: '學藝', vacancies: 1, teacherCandidates: [], maxPrefDepth: 2, elected: [] },
+          { id: 'R_4', name: '風紀', vacancies: 1, teacherCandidates: [], maxPrefDepth: 2, elected: [] },
+          { id: 'R_5', name: '衛生', vacancies: 2, teacherCandidates: [], maxPrefDepth: 2, elected: [] },
+          { id: 'R_6', name: '總務', vacancies: 2, teacherCandidates: [], maxPrefDepth: 2, elected: [] }
+        ];
+        cls.mode = 'STUDENT_PREF';
+        cls.phase = 'PREF_OPEN';
+        cls.currentRound = null;
+        cls.endgame = null;
+        cls.settings = { voteSeconds: 30, revealSeconds: 5 };
+
+        await DataStore.saveClass(cls);
+        UI.toast('已載入 12 位學生（學號 114001~114012）與 6 個職位！學號 114001 為首次登入，其餘密碼為 1234', 'success');
+        App.render();
+      },
+
+      async simulateStudentsPrefs() {
+        const classId = this.getTargetClassId();
+        const cls = DataStore.getClass(classId);
+        if (cls.roles.length === 0) return UI.toast('請先點擊「載入範例班級」', 'warning');
+
+        const sids = Object.keys(cls.students);
+        // 刻意安排有趣的測試場景：
+        // - 學藝僅 1 人填第一志願（驗證第一輪直接當選！）
+        // - 班長有 3 人填第一志願（驗證第一順位開票！）
+        // - 衛生與總務故意留到最後測試遞補與終局配對！
+        const presetPrefs = {
+          '114001': ['R_1', 'R_2', 'R_4'],
+          '114002': ['R_1', 'R_2'],
+          '114003': ['R_1', 'R_4'],
+          '114004': ['R_2', 'R_4'],
+          '114005': ['R_3'], // 學藝唯一第一志願 -> 直接當選！
+          '114006': ['R_4', 'R_2'],
+          '114007': ['R_4', 'R_5'],
+          '114008': ['R_2', 'R_5'],
+          '114009': [], // 登入但不填志願 -> 測試終局配對
+          '114010': [],
+          '114011': []
+          // 114012 故意不登入 -> 驗證「未登入不列入候選亦不計廢票」
+        };
+
+        sids.forEach(sid => {
+          if (sid === '114012') return; // 模擬請假未登入
+          const stu = cls.students[sid];
+          if (!stu.passwordHash) {
+            stu.passwordHash = Utils.sha256('1234');
+            stu.email = `${sid}@school.edu.tw`;
+          }
+          stu.hasLoggedIn = true;
+          stu.lastLoginAt = Date.now();
+          if (presetPrefs[sid]) {
+            stu.preferences = presetPrefs[sid].filter(rid => cls.roles.some(r => r.id === rid));
+          } else {
+            // 隨機排列 1~3 個志願
+            const shuffled = [...cls.roles].sort(() => Math.random() - 0.5).slice(0, 2);
+            stu.preferences = shuffled.map(r => r.id);
+          }
+          stu.prefSubmittedAt = Date.now();
+        });
+
+        await DataStore.saveClass(cls);
+        UI.toast('已模擬 11 位學生登入並送出志願（12號未登入不列入有效母體）！請至「志願配對預覽」確認。', 'success');
+        App.render();
+      },
+
+      async simulateRoundVotes(forceTie = false) {
+        const classId = this.getTargetClassId();
+        const cls = DataStore.getClass(classId);
+        const active = ElectionEngine.getActiveStudents(cls);
+
+        if (cls.phase === 'VOTING_ROUND' && cls.currentRound?.status === 'VOTING') {
+          const round = cls.currentRound;
+          const cands = round.candidates;
+          if (cands.length === 0) return;
+
+          active.forEach((s, idx) => {
+            // 若目前是學生本人正在投票，保留讓他自己投，或全數模擬
+            if (App.state.session?.role === 'STUDENT' && App.state.session.studentId === s.studentId) return;
+            if (forceTie && cands.length >= 2) {
+              // 刻意平均投給前兩位製造同票
+              const pick = cands[idx % 2].studentId;
+              round.votes[s.studentId] = [pick];
+            } else {
+              // 隨機投票（稍微偏向第一位讓結果明確）
+              const pick = (Math.random() < 0.55) ? cands[0].studentId : cands[Math.floor(Math.random() * cands.length)].studentId;
+              round.votes[s.studentId] = [pick];
+            }
+          });
+          await DataStore.saveClass(cls);
+          UI.toast(forceTie ? '已模擬其他學生投票（刻意製造同票，按「提前結束計票」或等倒數即可測試裁決）' : '已模擬其他學生完成本輪投票！', 'success');
+          App.render();
+        } else if (cls.phase === 'ENDGAME_VOTE' && cls.endgame?.status === 'VOTING') {
+          const eg = cls.endgame;
+          active.forEach(s => {
+            if (App.state.session?.role === 'STUDENT' && App.state.session.studentId === s.studentId) return;
+            const shuffledStus = [...eg.remainingStudents].sort(() => (forceTie ? 0 : Math.random() - 0.5));
+            const ballot = {};
+            let ptr = 0;
+            eg.remainingRoles.forEach(r => {
+              ballot[r.roleId] = [];
+              for (let k = 0; k < r.remainingVacancies; k++) {
+                if (shuffledStus[ptr]) ballot[r.roleId].push(shuffledStus[ptr++].studentId);
+              }
+            });
+            eg.ballots[s.studentId] = ballot;
+          });
+          await DataStore.saveClass(cls);
+          UI.toast('已模擬其他學生完成終局配對投票！', 'success');
+          App.render();
+        } else {
+          UI.toast('目前尚未進入投票輪次', 'info');
+        }
+      },
+
+      quickSwitchUser() {
+        const classId = this.getTargetClassId();
+        const cls = DataStore.getClass(classId);
+        const students = Object.values(cls.students);
+
+        if (App.state.session?.role === 'ADMIN') {
+          if (students.length === 0) return UI.toast('請先載入範例班級再切換學生視角', 'warning');
+          const firstStu = students[0];
+          firstStu.hasLoggedIn = true;
+          if (!firstStu.passwordHash) {
+            firstStu.passwordHash = Utils.sha256('1234');
+            firstStu.email = `${firstStu.studentId}@school.edu.tw`;
+          }
+          DataStore.saveClass(cls);
+          App.completeStudentLogin(classId, firstStu.studentId, `已切換至學生視角：${firstStu.displayName}`);
+        } else {
+          const teacherEmail = cls.teacherEmail || 'teacher1@gmail.com';
+          App.loginAsAdmin(teacherEmail);
+        }
+      },
+
+      resetAllDemoData() {
+        localStorage.removeItem(DataStore.STORAGE_KEY);
+        localStorage.removeItem(DataStore.EMAIL_KEY);
+        DataStore.loadLocal();
+        App.updateInboxBadge();
+        App.goHome();
+        UI.toast('已清空所有本地測試資料', 'info');
+      }
+    };
+
+    // 視窗載入後啟動系統
+    window.addEventListener('DOMContentLoaded', () => {
+      App.init();
+    });
+  </script>
+</body>
+</html>
