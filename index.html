@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>學生幹部票選系統</title>
+  <title>學生幹部票選系統II</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Font Awesome 6 圖示庫 -->
@@ -213,8 +213,8 @@
       CORE_ROLES_ORDER: ['班長', '副班長', '學藝', '風紀', '衛生'],
 
       // 預設時間設定（秒）
-      DEFAULT_VOTE_SECONDS: 30,
-      DEFAULT_REVEAL_SECONDS: 5,
+      DEFAULT_VOTE_SECONDS: 60,
+      DEFAULT_REVEAL_SECONDS: 10,
 
       // Firebase 設定（留空 apiKey 將自動啟用「本地模擬模式」）
       FIREBASE_CONFIG: {
@@ -570,6 +570,8 @@
             document.getElementById('env-badge').innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span>Firebase 連線模式`;
             document.getElementById('env-badge').className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200';
             document.getElementById('demo-toolbar').classList.add('hidden');
+            // 啟用 Firebase 後隱藏頂部「模擬信箱」按鈕（僅於本地測試模式顯示）
+            document.getElementById('btn-email-inbox')?.classList.add('hidden');
           } catch (e) {
             console.error('Firebase 初始化失敗，退回本地模擬模式', e);
             this.useFirebase = false;
@@ -1897,6 +1899,7 @@
         if (rows.length < 2) return UI.toast('CSV 內容為空或格式不正確', 'error');
 
         const cls = DataStore.getClass(this.state.session.classId);
+        const newStudents = {};
         let importedCount = 0;
 
         // 跳過標題列（若第一列含「學號」或「姓名」）
@@ -1908,27 +1911,39 @@
           const sid = studentId.trim();
           const displayName = Utils.anonymizeStudentName(seat, rawName);
 
-          // 保留既有的密碼與登入紀錄（若重複上傳更新）
-          const existing = cls.students[sid] || {};
-          cls.students[sid] = {
+          newStudents[sid] = {
             studentId: sid,
             seat: String(seat || '').trim().padStart(2, '0'),
             displayName, // 嚴格去識別化後的新姓名，不保存公開真實姓名
-            email: existing.email || '',
-            passwordHash: existing.passwordHash || '',
-            hasLoggedIn: existing.hasLoggedIn || false,
-            failCount: existing.failCount || 0,
-            isLocked: existing.isLocked || false,
-            resetToken: existing.resetToken || null,
-            preferences: existing.preferences || [],
-            prefSubmittedAt: existing.prefSubmittedAt || null,
-            lastLoginAt: existing.lastLoginAt || null
+            email: '',
+            passwordHash: '',
+            hasLoggedIn: false,
+            failCount: 0,
+            isLocked: false,
+            resetToken: null,
+            preferences: [],
+            prefSubmittedAt: null,
+            lastLoginAt: null
           };
           importedCount++;
         }
 
+        if (importedCount === 0) return UI.toast('未讀取到任何有效學生資料，未清除原有名單', 'error');
+
+        // 清除舊有學生名單與所有票選結果（方便新學期重新使用）
+        cls.students = newStudents;
+        (cls.roles || []).forEach(r => { r.elected = []; });
+        cls.roundQueue = [];
+        cls.currentRound = null;
+        cls.endgame = null;
+        if (!cls.roles || cls.roles.length === 0) {
+          cls.phase = 'IDLE';
+        } else {
+          cls.phase = (cls.mode === 'STUDENT_PREF') ? 'PREF_OPEN' : 'PREPARING';
+        }
+
         await DataStore.saveClass(cls);
-        UI.toast(`成功匯入 ${importedCount} 位學生，並已自動完成「兩位數座號＋去識別化」處理！`, 'success');
+        UI.toast(`已清除舊有名單與票選結果，並成功匯入 ${importedCount} 位學生（已完成「兩位數座號＋去識別化」處理）！`, 'success');
         this.render();
       },
 
@@ -1971,7 +1986,9 @@
 
         if (parsedRoles.length === 0) return UI.toast('未讀取到任何有效幹部職位', 'error');
 
+        // 清除舊有幹部職位、佇列與票選結果（方便新學期重新使用）
         cls.roles = parsedRoles;
+        cls.roundQueue = [];
         cls.currentRound = null;
         cls.endgame = null;
 
@@ -2418,14 +2435,14 @@
         return `
           <div class="max-w-4xl mx-auto py-8 sm:py-14 animate-fade-in">
             <div class="text-center mb-12">
-              <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-indigo-50 text-indigo-700 text-xs sm:text-sm font-semibold border border-indigo-100 mb-4">
-                <i class="fa-solid fa-sparkles"></i> 雙班級獨立運作・去識別化隱私保護・即時限時分輪開票
-              </div>
               <h2 class="text-3xl sm:text-5xl font-black text-slate-900 tracking-tight mb-4">
                 學生幹部票選系統
               </h2>
+              <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-indigo-50 text-indigo-700 text-xs sm:text-sm font-semibold border border-indigo-100 mb-4">
+                <i class="fa-solid fa-sparkles"></i> 各班級獨立運作・學生資料自動去識別化・即時限時分輪開票
+              </div>
               <p class="text-slate-600 text-base sm:text-lg max-w-2xl mx-auto">
-                請選擇您的身分入口。學生請使用學號驗證登入；導師請點擊管理者入口使用授權 Google 帳號進入後台。
+                請依身份點擊入口
               </p>
             </div>
 
@@ -2444,7 +2461,7 @@
                   </p>
                 </div>
                 <div class="mt-6 flex items-center text-indigo-600 font-bold text-sm group-hover:translate-x-1 transition-transform">
-                  進入學生系統 <i class="fa-solid fa-arrow-right ml-2"></i>
+                  使用學號登入 <i class="fa-solid fa-arrow-right ml-2"></i>
                 </div>
               </button>
 
@@ -2466,7 +2483,8 @@
               </button>
             </div>
 
-            <!-- 快速體驗提示卡 -->
+            ${DataStore.useFirebase ? '' : `
+            <!-- 快速體驗提示卡（僅於本地測試模式顯示） -->
             <div class="mt-10 p-5 rounded-2xl bg-slate-100/80 border border-slate-200 text-xs sm:text-sm text-slate-600 flex flex-col sm:flex-row items-start sm:items-center gap-3">
               <i class="fa-solid fa-circle-info text-indigo-500 text-lg mt-0.5 sm:mt-0"></i>
               <div>
@@ -2474,6 +2492,7 @@
                 點擊下方深色工具列的「<strong>載入範例班級(12生/6職)</strong>」，即可立刻用「管理者入口」或「學生入口（範例學號：<code class="bg-white px-1.5 py-0.5 rounded border">114001</code>）」完整測試志願拖拉、配對預覽與分輪開票！
               </div>
             </div>
+            `}
           </div>
         `;
       },
