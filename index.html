@@ -94,6 +94,48 @@
     .animate-fade-in {
       animation: fadeIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
+
+    /* 橢圓形左右滑動開關 (Toggle Switch) */
+    .toggle-switch {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      cursor: pointer;
+      user-select: none;
+    }
+    .toggle-switch input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .toggle-track {
+      width: 52px;
+      height: 28px;
+      border-radius: 9999px;
+      background-color: #cbd5e1;
+      transition: background-color 0.22s ease, box-shadow 0.22s ease;
+      position: relative;
+      flex-shrink: 0;
+    }
+    .toggle-thumb {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 22px;
+      height: 22px;
+      border-radius: 9999px;
+      background-color: #ffffff;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .toggle-switch input:checked + .toggle-track {
+      background-color: #4f46e5;
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.16);
+    }
+    .toggle-switch input:checked + .toggle-track .toggle-thumb {
+      transform: translateX(24px);
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
@@ -3987,10 +4029,16 @@
                 </div>
               </div>
               <div class="flex flex-wrap items-end gap-3">
-                <label class="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer select-none">
-                  <input id="setting-auto-advance" type="checkbox" ${autoAdvance ? 'checked' : ''} class="w-4 h-4 accent-indigo-600 rounded" />
-                  <span class="text-xs font-extrabold text-slate-700">自動倒數推進（${autoAdvance ? '開' : '關'}）</span>
-                </label>
+                <div class="flex flex-col">
+                  <span class="text-xs font-bold text-slate-600 mb-1">自動倒數推進</span>
+                  <label class="toggle-switch px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 gap-2.5">
+                    <input id="setting-auto-advance" type="checkbox" ${autoAdvance ? 'checked' : ''} onchange="const lbl = document.getElementById('setting-auto-advance-label'); if (lbl) lbl.textContent = this.checked ? '開' : '關';" />
+                    <span class="toggle-track" aria-hidden="true">
+                      <span class="toggle-thumb"></span>
+                    </span>
+                    <span id="setting-auto-advance-label" class="text-xs font-extrabold text-slate-700 min-w-[1.25rem] text-center">${autoAdvance ? '開' : '關'}</span>
+                  </label>
+                </div>
                 <div>
                   <label class="block text-xs font-bold text-slate-600 mb-1">每輪票選（秒）</label>
                   <input id="setting-vote-sec" type="number" min="5" value="${cls.election.voteSeconds || defVote}" class="w-28 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white focus:ring-2 focus:ring-indigo-500 text-sm font-black text-center outline-none" />
