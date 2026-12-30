@@ -881,6 +881,24 @@
         return Math.max(0, Number(role.quota) - (role.winners || []).length);
       },
 
+      getRolePreferenceSnapshot(cls, roleId, poolStudents) {
+        const list = [];
+        (poolStudents || []).forEach(s => {
+          const prefs = Array.isArray(s.preferences) ? s.preferences : [];
+          const idx = prefs.indexOf(roleId);
+          if (idx !== -1) {
+            list.push({
+              studentId: s.studentId,
+              displayName: s.displayName,
+              seat: s.seat || '',
+              tier: idx + 1
+            });
+          }
+        });
+        list.sort((a, b) => a.tier - b.tier || String(a.seat).localeCompare(String(b.seat)));
+        return list;
+      },
+
       sortRolesByPriority(cls, candidateRoles, poolStudents) {
         const totalDepth = Math.max(1, cls.roles.length);
         const countByTier = roleId => {
@@ -1031,6 +1049,13 @@
             cls.election.history.push({
               roundNumber: cls.election.roundNumber,
               roleName: nextRole.name,
+              quota: remQ,
+              mode: 'DIRECT',
+              prefApplicants: [],
+              priorWinners: [],
+              votingCandidates: [],
+              winners: [],
+              invalidVotes: 0,
               note: `可用候選人數不足，保留缺額 ${remQ} 名`
             });
             const remainingOther = openRoles.slice(1);
@@ -1061,6 +1086,7 @@
               roleName: nextRole.name,
               originalQuota: nextRole.quota,
               remainingQuota: 0,
+              prefApplicants: cands.map(c => ({ studentId: c.studentId, displayName: c.displayName, tier: 0 })),
               priorWinners: [],
               newlyAutoElected: newlyAuto,
               candidates: cands,
@@ -1082,6 +1108,7 @@
             roleName: nextRole.name,
             originalQuota: nextRole.quota,
             remainingQuota: remQ,
+            prefApplicants: cands.map(c => ({ studentId: c.studentId, displayName: c.displayName, tier: 0 })),
             priorWinners: [...nextRole.winners],
             newlyAutoElected: [],
             candidates: cands,
@@ -1130,6 +1157,7 @@
                 roleName: target.name,
                 originalQuota: target.quota,
                 remainingQuota: 0,
+                prefApplicants: [],
                 priorWinners: target.winners.slice(0, target.winners.length - newlyAuto.length),
                 newlyAutoElected: newlyAuto,
                 candidates: cands,
@@ -1150,6 +1178,7 @@
                 roleName: target.name,
                 originalQuota: target.quota,
                 remainingQuota: remQ,
+                prefApplicants: [],
                 priorWinners: [...target.winners],
                 newlyAutoElected: [],
                 candidates: cands,
@@ -1187,6 +1216,7 @@
         }
 
         const targetRole = roleWithPrefsMeta.role;
+        const prefApplicants = this.getRolePreferenceSnapshot(cls, targetRole.id, pool);
         const priorWinners = [...targetRole.winners];
         let remQ = this.getRemainingQuota(targetRole);
         const newlyAuto = [];
@@ -1230,6 +1260,7 @@
             roleName: targetRole.name,
             originalQuota: targetRole.quota,
             remainingQuota: remQ,
+            prefApplicants,
             priorWinners,
             newlyAutoElected: newlyAuto,
             candidates: newlyAuto.map(w => ({ studentId: w.studentId, displayName: w.displayName, tier: w.tier })),
@@ -1251,6 +1282,7 @@
           roleName: targetRole.name,
           originalQuota: targetRole.quota,
           remainingQuota: remQ,
+          prefApplicants,
           priorWinners,
           newlyAutoElected: newlyAuto,
           candidates: votingTierCandidates,
@@ -1339,7 +1371,14 @@
         cls.election.history.push({
           roundNumber: round.roundNumber,
           roleName: round.roleName,
+          quota: round.remainingQuota,
+          mode: cls.election.mode,
+          prefApplicants: round.prefApplicants || [],
+          priorWinners: (round.priorWinners || []).map(w => ({ displayName: w.displayName, tier: w.tier, method: w.method })),
+          autoWinners: (round.newlyAutoElected || []).map(w => ({ displayName: w.displayName, tier: w.tier, method: w.method })),
+          votingCandidates: (round.candidates || []).map(c => ({ displayName: c.displayName, tier: c.tier, votes: voteMap[c.studentId] || 0 })),
           winners: winners.map(w => `${w.displayName}(${w.votes}票)`),
+          winnerNames: winners.map(w => w.displayName),
           invalidVotes
         });
       },
@@ -1373,10 +1412,19 @@
         round.tieData = null;
         round.stageStartedAt = now;
         round.stageEndsAt = now + resultMs;
+        const allWinners = [...definiteWinners, ...chosenRows];
         cls.election.history.push({
           roundNumber: round.roundNumber,
           roleName: round.roleName,
-          winners: [...definiteWinners, ...chosenRows].map(w => `${w.displayName}(${w.votes}票${validIds.includes(w.studentId) ? '/老師裁決' : ''})`),
+          quota: round.remainingQuota,
+          mode: cls.election.mode,
+          prefApplicants: round.prefApplicants || [],
+          priorWinners: (round.priorWinners || []).map(w => ({ displayName: w.displayName, tier: w.tier, method: w.method })),
+          autoWinners: (round.newlyAutoElected || []).map(w => ({ displayName: w.displayName, tier: w.tier, method: w.method })),
+          votingCandidates: (round.resultRows || []).map(r => ({ displayName: r.displayName, tier: r.tier, votes: r.votes })),
+          tieBreakWinners: chosenRows.map(w => w.displayName),
+          winners: allWinners.map(w => `${w.displayName}(${w.votes}票${validIds.includes(w.studentId) ? '/老師裁決' : ''})`),
+          winnerNames: allWinners.map(w => w.displayName),
           invalidVotes: round.invalidVotes
         });
         return true;
@@ -1503,7 +1551,13 @@
         cls.election.history.push({
           roundNumber: round.roundNumber,
           roleName: '終局配對票選',
+          quota: (round.openRoles || []).reduce((sum, r) => sum + (r.remainingQuota || 0), 0),
+          mode: 'FINAL_MATCH',
+          prefApplicants: [],
+          priorWinners: [],
+          votingCandidates: (round.finalCandidates || []).map(c => ({ displayName: c.displayName, tier: 999 })),
           winners: round.committedWinners.map(w => `${w.displayName} → ${w.roleName}(${w.votes}票)`),
+          winnerNames: round.committedWinners.map(w => `${w.displayName}→${w.roleName}`),
           invalidVotes: round.invalidVotes
         });
       },
@@ -1707,7 +1761,6 @@
       async logout() {
         const sess = this.state.session;
         if (sess?.role === 'STUDENT' && sess.classId && sess.studentId) {
-          // 學生主動登出時清除在線時間，避免仍被判定為 50 分鐘內上線
           await DataStore.updateClassAtomic(sess.classId, current => {
             const target = current.students?.[sess.studentId];
             if (!target) return false;
@@ -2726,6 +2779,71 @@
         });
         Utils.downloadFile(`${cls.className || cls.classId}_幹部當選總名單.csv`, lines.join('\r\n'));
         UI.toast('已匯出當選結果 CSV', 'success');
+      },
+
+      exportElectionProcessMD() {
+        const cls = DataStore.getClass(this.state.session.classId);
+        if (!cls) return;
+        const history = cls.election?.history || [];
+        if (history.length === 0) {
+          UI.toast('目前尚無已開票的輪次紀錄可供匯出', 'warning');
+          return;
+        }
+
+        const mdCell = v => String(v ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>');
+        const exportedAt = new Date().toLocaleString('zh-TW', { hour12: false });
+        const modeLabel = cls.election?.mode === 'DIRECT' ? '老師指定名單模式' : '學生填志願模式';
+
+        const lines = [
+          `# ${cls.className || cls.classId} 幹部票選過程紀錄`,
+          '',
+          `- 匯出時間：${exportedAt}`,
+          `- 選舉模式：${modeLabel}`,
+          `- 累計輪次：${history.length} 輪`,
+          ''
+        ];
+
+        history.forEach(h => {
+          const prefList = Array.isArray(h.prefApplicants) ? h.prefApplicants : [];
+          const prefText = prefList.length > 0
+            ? prefList.map(p => `${p.displayName}(志願${p.tier})`).join(', ')
+            : '無（或終局配對／指定名單）';
+
+          const priorNames = (h.priorWinners || []).map(w => w.displayName);
+          const autoNames = (h.autoWinners || []).map(w => w.displayName);
+          const priorityAdmitted = [...priorNames, ...autoNames];
+          const priorityText = priorityAdmitted.length > 0 ? priorityAdmitted.join(', ') : '無';
+
+          const votingCands = Array.isArray(h.votingCandidates) ? h.votingCandidates : [];
+          const votingText = votingCands.length > 0
+            ? votingCands.map(c => c.tier === 999 ? `${c.displayName}(無填志願)` : `${c.displayName}(志願${c.tier})`).join(', ')
+            : '無（免投票直接錄取）';
+
+          const resultText = h.note
+            ? h.note
+            : (Array.isArray(h.winnerNames) && h.winnerNames.length > 0
+                ? h.winnerNames.join(', ')
+                : (Array.isArray(h.winners) ? h.winners.join(', ') : '—'));
+
+          lines.push(`## 第 ${h.roundNumber} 輪：${h.roleName || '未命名職位'}`);
+          lines.push('');
+          lines.push('| 項目 | 內容 |');
+          lines.push('| --- | --- |');
+          lines.push(`| 這是第幾輪？ | ${mdCell(h.roundNumber)} |`);
+          lines.push(`| 這一輪職務缺額有幾名? | ${mdCell(h.quota ?? '—')} |`);
+          lines.push(`| 這個職位有填志願的是哪些人(依志願序、座號排序，姓名後面加志願序)? | ${mdCell(prefText)} |`);
+          lines.push(`| 誰因為志願序較前面，因而優先錄取? | ${mdCell(priorityText)} |`);
+          lines.push(`| 哪些人因志願序相同(或無填志願)而列入票選? | ${mdCell(votingText)} |`);
+          lines.push(`| 這一輪的錄取結果為何? | ${mdCell(resultText)} |`);
+          lines.push('');
+        });
+
+        Utils.downloadFile(
+          `${cls.className || cls.classId}_票選過程紀錄.md`,
+          lines.join('\n'),
+          'text/markdown;charset=utf-8;'
+        );
+        UI.toast('已匯出票選過程 .md 表格報告！', 'success');
       },
 
       exportPreferencesCSV() {
@@ -4077,9 +4195,14 @@
 
             ${(el.history || []).length > 0 ? `
               <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-3">
-                <h4 class="text-sm font-extrabold text-slate-700 uppercase tracking-wide flex items-center gap-2">
-                  <i class="fa-solid fa-clock-rotate-left text-indigo-500"></i>已開票輪次紀錄
-                </h4>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h4 class="text-sm font-extrabold text-slate-700 uppercase tracking-wide flex items-center gap-2">
+                    <i class="fa-solid fa-clock-rotate-left text-indigo-500"></i>已開票輪次紀錄
+                  </h4>
+                  <button onclick="App.exportElectionProcessMD()" class="px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition">
+                    <i class="fa-brands fa-markdown mr-1.5"></i>匯出票選過程 .md
+                  </button>
+                </div>
                 <div class="space-y-2">
                   ${el.history.slice().reverse().map(h => `
                     <div class="px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
