@@ -1606,6 +1606,34 @@
       },
       timerHandle: null,
       transitionLock: false,
+      SESSION_STORAGE_KEY: 'cadre_election_session_v1',
+
+      // 儲存目前階段與分頁至 sessionStorage（關閉分頁即清除，避免共用電腦殘留）
+      persistSessionState() {
+        try {
+          const s = this.state.session;
+          if (!s) {
+            sessionStorage.removeItem(this.SESSION_STORAGE_KEY);
+            return;
+          }
+          const payload = {
+            session: s,
+            adminTab: this.state.adminTab || 'STUDENTS',
+            studentFilter: this.state.studentFilter || 'ALL',
+            view: this.state.view
+          };
+          sessionStorage.setItem(this.SESSION_STORAGE_KEY, JSON.stringify(payload));
+        } catch {}
+      },
+
+      loadPersistedSessionState() {
+        try {
+          const raw = sessionStorage.getItem(this.SESSION_STORAGE_KEY);
+          return raw ? JSON.parse(raw) : null;
+        } catch {
+          return null;
+        }
+      },
 
       // 判斷學生是否在「登入時間前 50 分鐘內」視為線上中
       isStudentOnline(student, refTimeMs = Date.now()) {
@@ -1662,8 +1690,105 @@
           }
         }
 
-        this.render();
+        // 嘗試恢復重新整理前的登入階段與分頁
+        const restored = await this.restoreSessionOnReload();
+        if (!restored) {
+          this.render();
+        }
         this.startTimerLoop();
+      },
+
+      async restoreSessionOnReload() {
+        const saved = this.loadPersistedSessionState();
+
+        // 1. Firebase 模式：優先使用 onAuthStateChanged 恢復老師 Google 登入
+        if (DataStore.useFirebase && DataStore.auth) {
+          const fbUser = await new Promise(resolve => {
+            const unsub = DataStore.auth.onAuthStateChanged(user => {
+              unsub();
+              resolve(user || null);
+            });
+          });
+
+          if (fbUser && fbUser.email) {
+            const normalized = fbUser.email.trim().toLowerCase();
+            let teacherInfo = null;
+            try {
+              const adminDoc = await DataStore.db.collection('admins').doc(normalized).get();
+              if (adminDoc.exists) {
+                const data = adminDoc.data();
+                if (data && data.classId) {
+                  teacherInfo = {
+                    classId: String(data.classId).trim(),
+                    name: data.name || normalized.split('@')[0],
+                    className: data.className || String(data.classId).trim()
+                  };
+                }
+              }
+            } catch (e) {
+              console.warn('恢復老師權限失敗:', e);
+            }
+
+            if (teacherInfo) {
+              await DataStore.fetchClass(teacherInfo.classId).catch(() => {});
+              this.state.session = {
+                role: 'ADMIN',
+                email: normalized,
+                name: teacherInfo.name,
+                classId: teacherInfo.classId,
+                className: teacherInfo.className
+              };
+              this.state.view = 'ADMIN_DASH';
+              this.state.adminTab = saved?.session?.role === 'ADMIN' && saved.adminTab ? saved.adminTab : 'STUDENTS';
+              this.state.studentFilter = saved?.studentFilter || 'ALL';
+              this.state.lastStatusCheckAt = Date.now();
+              this.persistSessionState();
+              DataStore.subscribeClass(teacherInfo.classId, () => this.render());
+              this.render();
+              return true;
+            }
+          }
+        }
+
+        // 2. 恢復學生階段（或本地模擬模式的老師階段）
+        if (saved && saved.session) {
+          const s = saved.session;
+          if (s.role === 'STUDENT' && s.classId && s.studentId) {
+            const cls = await DataStore.fetchClass(s.classId).catch(() => null);
+            const stu = cls?.students?.[s.studentId];
+            if (stu) {
+              // 若已超過 50 分鐘視窗，則不再自動恢復為在線
+              if (this.isStudentOnline(stu, Date.now())) {
+                this.state.session = s;
+                this.state.view = 'STUDENT_PORTAL';
+                this.state.draftPrefsDirty = false;
+                this.syncDraftPrefsFromStore(cls, s.studentId);
+                this.persistSessionState();
+                DataStore.subscribeClass(s.classId, updated => {
+                  if (!this.state.draftPrefsDirty) this.syncDraftPrefsFromStore(updated, s.studentId);
+                  this.render();
+                });
+                this.render();
+                return true;
+              }
+            }
+          } else if (s.role === 'ADMIN' && !DataStore.useFirebase && s.email) {
+            const info = SYSTEM_CONFIG.DEMO_TEACHERS[s.email];
+            if (info) {
+              this.state.session = s;
+              this.state.view = 'ADMIN_DASH';
+              this.state.adminTab = saved.adminTab || 'STUDENTS';
+              this.state.studentFilter = saved.studentFilter || 'ALL';
+              this.state.lastStatusCheckAt = Date.now();
+              this.persistSessionState();
+              DataStore.subscribeClass(info.classId, () => this.render());
+              this.render();
+              return true;
+            }
+          }
+        }
+
+        return false;
       },
 
       applyEnvironmentUI() {
@@ -1781,6 +1906,7 @@
         this.state.selectedVotes = [];
         this.state.draftFinalSlots = {};
         this.state.view = 'HOME';
+        this.persistSessionState();
         this.render();
       },
 
@@ -1954,6 +2080,7 @@
           this.state.view = 'ADMIN_DASH';
           this.state.adminTab = 'STUDENTS';
           this.state.lastStatusCheckAt = Date.now();
+          this.persistSessionState();
           DataStore.subscribeClass(teacherInfo.classId, () => this.render());
           UI.toast(`歡迎回來，${teacherInfo.name}老師！已切換至 ${teacherInfo.className}`, 'success');
           this.render();
@@ -2211,6 +2338,7 @@
         this.state.view = 'STUDENT_PORTAL';
         this.state.draftPrefsDirty = false;
         this.syncDraftPrefsFromStore(cls, studentId);
+        this.persistSessionState();
         DataStore.subscribeClass(classId, updated => {
           if (!this.state.draftPrefsDirty) this.syncDraftPrefsFromStore(updated, studentId);
           this.render();
@@ -3660,7 +3788,7 @@
 
             <div class="flex flex-wrap gap-2 bg-white/90 backdrop-blur p-2 rounded-2xl border border-slate-200 shadow-sm">
               ${tabs.map(t => `
-                <button onclick="App.state.adminTab='${t.id}'; App.render();" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition ${tab === t.id ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md shadow-indigo-500/25' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}">
+                <button onclick="App.state.adminTab='${t.id}'; App.persistSessionState(); App.render();" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition ${tab === t.id ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md shadow-indigo-500/25' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}">
                   <i class="fa-solid ${t.icon}"></i>${t.label}${t.badge || ''}
                 </button>
               `).join('')}
@@ -3744,7 +3872,7 @@
                 </div>
                 <div class="flex flex-wrap gap-1.5">
                   ${filterBtns.map(b => `
-                    <button onclick="App.state.studentFilter='${b.id}'; App.render();" class="px-3 py-1.5 rounded-xl text-xs font-bold transition ${filter === b.id ? 'bg-slate-900 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+                    <button onclick="App.state.studentFilter='${b.id}'; App.persistSessionState(); App.render();" class="px-3 py-1.5 rounded-xl text-xs font-bold transition ${filter === b.id ? 'bg-slate-900 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
                       ${b.label}
                     </button>
                   `).join('')}
