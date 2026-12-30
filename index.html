@@ -708,6 +708,7 @@
           election: {
             phase: 'IDLE',
             mode: 'PREFERENCE',
+            autoAdvanceEnabled: false,
             voteSeconds: SYSTEM_CONFIG.DEFAULT_VOTE_SECONDS,
             resultSeconds: SYSTEM_CONFIG.DEFAULT_RESULT_SECONDS,
             roundNumber: 0,
@@ -1933,6 +1934,8 @@
         const pct = Math.max(0, Math.min(100, (remainMs / totalMs) * 100));
         const secStr = Math.ceil(remainMs / 1000);
 
+        const autoEnabled = Boolean(cls.election.autoAdvanceEnabled);
+
         const bar = document.getElementById('countdown-bar-fill');
         const txt = document.getElementById('countdown-seconds');
         if (bar) {
@@ -1942,8 +1945,9 @@
             bar.classList.add('bg-rose-500');
           }
         }
-        if (txt) txt.textContent = `${secStr} 秒`;
+        if (txt) txt.textContent = autoEnabled ? `${secStr} 秒` : '手動控制中';
 
+        // 開關為「關」時不自動計票或自動跳下一輪（保留「全班投完自動計票」或由老師手動按鈕推進）
         let allVoted = false;
         if (round.stage === 'VOTING') {
           const eligible = ElectionEngine.getEligibleStudents(cls);
@@ -1956,7 +1960,7 @@
           }
         }
 
-        const timeUp = now >= round.stageEndsAt;
+        const timeUp = autoEnabled && now >= round.stageEndsAt;
         const isTeacher = this.state.session.role === 'ADMIN';
         const gracePassed = isTeacher || !DataStore.useFirebase || now >= round.stageEndsAt + 1200 || allVoted;
 
@@ -1975,6 +1979,7 @@
                 else if (r.type === 'FINAL_MATCH') ElectionEngine.tallyFinalMatch(current, false);
                 return true;
               }
+              if (!current.election.autoAdvanceEnabled) return false;
               if (r.stage === 'RESULT_DISPLAY' || r.stage === 'AUTO_WIN_DISPLAY' || r.stage === 'FINAL_RESULT_DISPLAY') {
                 ElectionEngine.advanceToNextRound(current);
                 return true;
@@ -2576,6 +2581,7 @@
           current.election = {
             phase: (current.roles || []).length > 0 ? 'PREPARING' : 'IDLE',
             mode: current.election?.mode || 'PREFERENCE',
+            autoAdvanceEnabled: Boolean(current.election?.autoAdvanceEnabled),
             voteSeconds: Number(current.election?.voteSeconds) || SYSTEM_CONFIG.DEFAULT_VOTE_SECONDS,
             resultSeconds: Number(current.election?.resultSeconds) || SYSTEM_CONFIG.DEFAULT_RESULT_SECONDS,
             roundNumber: 0,
@@ -2588,7 +2594,7 @@
         });
 
         const delimLabel = delimiter === 'TAB' ? 'Tab（Google Sheets）' : delimiter === 'COMMA' ? '逗號 CSV' : '空白';
-        UI.toast(`已清空舊資料並成功匯入 ${parsed.length} 位去識別化學生！（偵測分隔：${delimLabel}）`, 'success');
+        UI.toast(`已清空舊資料並匯入 ${parsed.length} 位去識別化學生！（偵測分隔：${delimLabel}）`, 'success');
         this.render();
       },
 
@@ -2688,6 +2694,7 @@
           current.election = {
             phase: mode === 'PREFERENCE' ? 'PREFERENCE' : 'PREPARING',
             mode,
+            autoAdvanceEnabled: Boolean(current.election?.autoAdvanceEnabled),
             voteSeconds: Number(current.election?.voteSeconds) || SYSTEM_CONFIG.DEFAULT_VOTE_SECONDS,
             resultSeconds: Number(current.election?.resultSeconds) || SYSTEM_CONFIG.DEFAULT_RESULT_SECONDS,
             roundNumber: 0,
@@ -2750,6 +2757,7 @@
       },
 
       async saveTimerSettings() {
+        const autoEnabled = Boolean(document.getElementById('setting-auto-advance')?.checked);
         const vSec = parseInt(document.getElementById('setting-vote-sec')?.value, 10);
         const rSec = parseInt(document.getElementById('setting-result-sec')?.value, 10);
         if (isNaN(vSec) || vSec < 5 || isNaN(rSec) || rSec < 2) {
@@ -2757,11 +2765,12 @@
           return;
         }
         await DataStore.updateClassAtomic(this.state.session.classId, current => {
+          current.election.autoAdvanceEnabled = autoEnabled;
           current.election.voteSeconds = vSec;
           current.election.resultSeconds = rSec;
           return true;
         });
-        UI.toast(`已更新時間設定：每輪票選 ${vSec} 秒、開票顯示 ${rSec} 秒`, 'success');
+        UI.toast(`已更新時間設定：自動倒數 ${autoEnabled ? '開' : '關'}、每輪票選 ${vSec} 秒、開票顯示 ${rSec} 秒`, 'success');
         this.render();
       },
 
@@ -2828,6 +2837,23 @@
         this.render();
       },
 
+      async advanceRoundManually() {
+        const classId = this.state.session.classId;
+        await DataStore.updateClassAtomic(classId, current => {
+          const r = current.election.currentRound;
+          if (!r) return false;
+          if (r.stage === 'RESULT_DISPLAY' || r.stage === 'AUTO_WIN_DISPLAY' || r.stage === 'FINAL_RESULT_DISPLAY') {
+            ElectionEngine.advanceToNextRound(current);
+            return true;
+          }
+          return false;
+        });
+        this.state.selectedVotes = [];
+        this.state.draftFinalSlots = {};
+        this.state.finalSelected = null;
+        this.render();
+      },
+
       async submitStandardTieDecision() {
         const checks = Array.from(document.querySelectorAll('input[name="tie-pick"]:checked')).map(el => el.value);
         const classId = this.state.session.classId;
@@ -2863,6 +2889,7 @@
               current.election = {
                 phase: current.election.mode === 'PREFERENCE' ? 'PREFERENCE' : 'PREPARING',
                 mode: current.election.mode,
+                autoAdvanceEnabled: Boolean(current.election.autoAdvanceEnabled),
                 voteSeconds: current.election.voteSeconds || SYSTEM_CONFIG.DEFAULT_VOTE_SECONDS,
                 resultSeconds: current.election.resultSeconds || SYSTEM_CONFIG.DEFAULT_RESULT_SECONDS,
                 roundNumber: 0,
@@ -3945,6 +3972,7 @@
         const allSatisfied = !isDirect || roles.every(r => (r.rawCandidates || []).length >= r.quota);
         const defVote = SYSTEM_CONFIG.DEFAULT_VOTE_SECONDS;
         const defRes = SYSTEM_CONFIG.DEFAULT_RESULT_SECONDS;
+        const autoAdvance = Boolean(cls.election.autoAdvanceEnabled);
 
         return `
           <div class="space-y-6">
@@ -3955,10 +3983,14 @@
                 </div>
                 <div>
                   <h3 class="text-lg font-extrabold text-slate-900">票選與開票倒數時間設定</h3>
-                  <p class="text-xs text-slate-500 mt-0.5">預設每輪票選 ${defVote} 秒、開票結果顯示 ${defRes} 秒</p>
+                  <p class="text-xs text-slate-500 mt-0.5">預設每輪票選 ${defVote} 秒、開票結果顯示 ${defRes} 秒；自動倒數開關預設為「關」（由老師手動控制推進）。</p>
                 </div>
               </div>
               <div class="flex flex-wrap items-end gap-3">
+                <label class="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer select-none">
+                  <input id="setting-auto-advance" type="checkbox" ${autoAdvance ? 'checked' : ''} class="w-4 h-4 accent-indigo-600 rounded" />
+                  <span class="text-xs font-extrabold text-slate-700">自動倒數推進（${autoAdvance ? '開' : '關'}）</span>
+                </label>
                 <div>
                   <label class="block text-xs font-bold text-slate-600 mb-1">每輪票選（秒）</label>
                   <input id="setting-vote-sec" type="number" min="5" value="${cls.election.voteSeconds || defVote}" class="w-28 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white focus:ring-2 focus:ring-indigo-500 text-sm font-black text-center outline-none" />
@@ -4222,13 +4254,18 @@
                       <i class="fa-solid fa-gavel mr-1.5"></i>立即提前結束並計票
                     </button>
                   ` : ''}
+                  ${(r.stage === 'RESULT_DISPLAY' || r.stage === 'AUTO_WIN_DISPLAY' || r.stage === 'FINAL_RESULT_DISPLAY') ? `
+                    <button onclick="App.advanceRoundManually()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold shadow-sm transition">
+                      <i class="fa-solid fa-forward-step mr-1.5"></i>${r.stage === 'FINAL_RESULT_DISPLAY' ? '完成並顯示總名單' : '進入下一輪'}
+                    </button>
+                  ` : ''}
                   <button onclick="App.resetElectionProgress()" class="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-600 text-xs sm:text-sm font-bold transition">
                     <i class="fa-solid fa-rotate-left mr-1"></i>重置進度
                   </button>
                 </div>
               </div>
 
-              ${r.stageEndsAt ? this.renderCountdownBar(r.stage === 'VOTING' ? '本輪投票剩餘時間' : '開票結果顯示倒數', r.stage === 'VOTING' ? 'bg-gradient-to-r from-indigo-600 to-blue-500' : 'bg-gradient-to-r from-emerald-500 to-teal-500') : ''}
+              ${(cls.election.autoAdvanceEnabled && r.stageEndsAt) ? this.renderCountdownBar(r.stage === 'VOTING' ? '本輪投票剩餘時間' : '開票結果顯示倒數', r.stage === 'VOTING' ? 'bg-gradient-to-r from-indigo-600 to-blue-500' : 'bg-gradient-to-r from-emerald-500 to-teal-500') : ''}
 
               ${r.stage === 'VOTING' ? `
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
