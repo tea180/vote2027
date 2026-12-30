@@ -3671,7 +3671,7 @@
               ${tab === 'ROLES' ? this.renderAdminRolesTab(cls) : ''}
               ${tab === 'PREVIEW' ? this.renderAdminPreviewTab(cls) : ''}
               ${tab === 'LIVE' ? this.renderAdminLiveTab(cls) : ''}
-              ${tab === 'RESULTS' ? this.renderWinnersSummary(cls, true) : ''}
+              ${tab === 'RESULTS' ? this.renderWinnersSummary(cls, true, false) : ''}
               ${tab === 'GUIDE' ? this.renderAdminGuideTab() : ''}
             </div>
           </div>
@@ -4067,7 +4067,7 @@
           `;
         }
         if (el.phase === 'FINISHED') {
-          return this.renderWinnersSummary(cls, true);
+          return this.renderWinnersSummary(cls, true, true);
         }
 
         const r = el.currentRound;
@@ -4284,7 +4284,7 @@
         }
 
         if (phase === 'FINISHED') {
-          return this.renderWinnersSummary(cls, false);
+          return this.renderWinnersSummary(cls, false, false);
         }
 
         const r = cls.election.currentRound;
@@ -4675,7 +4675,7 @@
         `;
       },
 
-      renderWinnersSummary(cls, isAdmin) {
+      renderWinnersSummary(cls, isAdmin, showProcessExport = false) {
         const methodLabel = m => ({
           AUTO_FIRST: '第一志願直接當選',
           AUTO_TIER: '志願遞補直接錄取',
@@ -4701,9 +4701,15 @@
               </div>
               ${isAdmin ? `
                 <div class="flex flex-wrap gap-2">
-                  <button onclick="App.exportWinnersCSV()" class="px-5 py-2.5 rounded-xl bg-white text-emerald-700 hover:bg-emerald-50 text-sm font-extrabold shadow-md transition">
-                    <i class="fa-solid fa-file-csv mr-1.5"></i>匯出當選結果 CSV
-                  </button>
+                  ${showProcessExport ? `
+                    <button onclick="App.exportElectionProcessMD()" class="px-5 py-2.5 rounded-xl bg-white text-indigo-700 hover:bg-indigo-50 text-sm font-extrabold shadow-md transition">
+                      <i class="fa-brands fa-markdown mr-1.5"></i>匯出票選過程 .md
+                    </button>
+                  ` : `
+                    <button onclick="App.exportWinnersCSV()" class="px-5 py-2.5 rounded-xl bg-white text-emerald-700 hover:bg-emerald-50 text-sm font-extrabold shadow-md transition">
+                      <i class="fa-solid fa-file-csv mr-1.5"></i>匯出當選結果 CSV
+                    </button>
+                  `}
                   <button onclick="App.resetElectionProgress()" class="px-4 py-2.5 rounded-xl bg-black/20 hover:bg-black/30 text-white text-sm font-bold transition">
                     <i class="fa-solid fa-rotate-left mr-1"></i>重置重選
                   </button>
